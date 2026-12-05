@@ -67,12 +67,9 @@ class NotionClient:
             "Price": {"number": price},
             "Transaction Type": {"select": {"name": transaction_type}},
             "Category": {"select": {"name": category}},
-            "Date": {
-                "date": {
-                    "start": date,
-                    "time_zone": time_zone,  # 时区, 参见官方文档
-                }
-            },
+            # start already carries a +08:00 offset; Notion rejects/misreads an
+            # offset combined with time_zone, so time_zone is not sent.
+            "Date": {"date": {"start": date}},
             "From": {"select": {"name": self.adapter.get_notion_display_name()}},
             "Counterparty": {"rich_text": [{"text": {"content": counterparty}}]},
             "Remarks": {"rich_text": [{"text": {"content": remarks}}]},

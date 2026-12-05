@@ -1,0 +1,24 @@
+# 预置分类。init 建库时写入账单库 Category 字段的选项；运行时以 Notion 数据库里
+# 实际存在的选项为准（用户可以直接在 Notion 里增删）。
+# 想按自己的记账习惯调整：复制本文件到 ~/.config/bill2notion/categories.yaml 再修改，
+# 或在 config.toml 的 [categories] 里覆盖。
+expense:
+  - 餐饮
+  - 交通
+  - 购物
+  - 日用
+  - 居住
+  - 通讯网络
+  - 娱乐
+  - 订阅会员
+  - 医疗健康
+  - 教育学习
+  - 人情往来
+  - 其他支出
+income:
+  - 工资
+  - 退款
+  - 转账收入
+  - 其他收入
+neutral:
+  - 内部流转

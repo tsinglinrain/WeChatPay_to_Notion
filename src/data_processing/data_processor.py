@@ -27,9 +27,11 @@ class DataProcessor:
         remarks_col = col_map['remarks']
 
         # Process datetime using adapter mapping
+        # ISO 8601 with an explicit +08:00 offset: bills are in China time.
+        # (The old "...Z" + time_zone combination is ambiguous for the Notion API.)
         self.df[datetime_col] = self.df[datetime_col].map(
-            lambda x: "".join([x[:10], "T", x[11:], "Z"])
-        )  # ISO 8601
+            lambda x: f"{str(x)[:10]}T{str(x)[11:19]}+08:00"
+        )
 
         # Process amount using adapter
         self.df[amount_col] = self.df[amount_col].map(self.adapter.process_amount)
