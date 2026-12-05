@@ -41,7 +41,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "notion-client", marker = "extra == 'notion'", specifier = ">=2.4.0" },
+    { name = "notion-client", marker = "extra == 'notion'", specifier = ">=2.6.0" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "pyzipper", specifier = ">=0.3.6" },
@@ -51,7 +51,7 @@ provides-extras = ["notion"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "notion-client", specifier = ">=2.4.0" },
+    { name = "notion-client", specifier = ">=2.6.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },
 ]

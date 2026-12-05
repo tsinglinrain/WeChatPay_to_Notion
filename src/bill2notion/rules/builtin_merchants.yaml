@@ -1,0 +1,82 @@
+# 内置商户规则（匹配顺序第 3 位：用户规则 > agent 规则 > 内置规则 > 平台分类映射）。
+# 内置规则按本文件顺序匹配：更具体的写在前面。分类必须是 categories.yaml 里的名字；
+# 用户在 Notion 里删掉某个分类后，指向它的规则自动失效。
+#
+#   pattern  匹配文本
+#   match    精确 / 包含 / 正则
+#   field    交易对方 / 商品说明
+#   merchant 归一后的商户名（不写则用交易对方原文）
+#   category 分类
+rules:
+  # ---- 订阅会员（写在娱乐、平台规则之前）----
+  - {pattern: '大会员|连续包月|自动续费|包月|包年|VIP会员|超级会员|会员月卡|会员年卡|会员季卡', match: 正则, field: 商品说明, category: 订阅会员}
+  - {pattern: '爱奇艺|腾讯视频|优酷|芒果TV|网易云音乐|QQ音乐|酷狗|酷我|喜马拉雅|百度网盘|夸克|WPS|Netflix|Spotify|OpenAI|ChatGPT', match: 正则, field: 交易对方, category: 订阅会员}
+  - {pattern: 'App Store|Apple Music|Apple Services|iCloud', match: 正则, field: 交易对方, merchant: Apple, category: 订阅会员}
+
+  # ---- 外卖与点评（美团系按商品说明区分）----
+  - {pattern: 美团外卖, match: 包含, field: 商品说明, merchant: 美团外卖, category: 餐饮}
+  - {pattern: '美团单车|美团骑行|美团打车', match: 正则, field: 商品说明, merchant: 美团出行, category: 交通}
+  - {pattern: '美团买菜|小象超市|美团优选', match: 正则, field: 商品说明, merchant: 小象超市, category: 日用}
+  - {pattern: 大众点评, match: 包含, field: 商品说明, category: 餐饮}
+  - {pattern: 美团平台商户, match: 精确, field: 交易对方, category: 餐饮}
+  - {pattern: 饿了么, match: 包含, field: 交易对方, merchant: 饿了么, category: 餐饮}
+  - {pattern: 饿了么, match: 包含, field: 商品说明, merchant: 饿了么, category: 餐饮}
+
+  # ---- 餐饮品牌 ----
+  - {pattern: '肯德基|KFC', match: 正则, field: 交易对方, merchant: 肯德基, category: 餐饮}
+  - {pattern: '^KFC', match: 正则, field: 商品说明, merchant: 肯德基, category: 餐饮}
+  - {pattern: 麦当劳, match: 包含, field: 交易对方, merchant: 麦当劳, category: 餐饮}
+  - {pattern: 必胜客, match: 包含, field: 交易对方, merchant: 必胜客, category: 餐饮}
+  - {pattern: 星巴克, match: 包含, field: 交易对方, merchant: 星巴克, category: 餐饮}
+  - {pattern: 瑞幸, match: 包含, field: 交易对方, merchant: 瑞幸咖啡, category: 餐饮}
+  - {pattern: 库迪, match: 包含, field: 交易对方, merchant: 库迪咖啡, category: 餐饮}
+  - {pattern: 喜茶, match: 包含, field: 交易对方, merchant: 喜茶, category: 餐饮}
+  - {pattern: 蜜雪冰城, match: 包含, field: 交易对方, merchant: 蜜雪冰城, category: 餐饮}
+  - {pattern: 霸王茶姬, match: 包含, field: 交易对方, merchant: 霸王茶姬, category: 餐饮}
+  - {pattern: '汉堡王|德克士|华莱士|塔斯汀|老乡鸡|真功夫|海底捞|西贝|太二|外婆家|呷哺|陈香贵|喜家德|张亮麻辣烫|杨国福|奈雪|茶百道|古茗|沪上阿姨|一点点|CoCo|书亦烧仙草|袁记云饺|绝味|周黑鸭|费大厨|南城香|萨莉亚', match: 正则, field: 交易对方, category: 餐饮}
+  - {pattern: '喜家德|陈香贵', match: 正则, field: 商品说明, category: 餐饮}
+
+  # ---- 交通 ----
+  - {pattern: 滴滴, match: 包含, field: 交易对方, merchant: 滴滴出行, category: 交通}
+  - {pattern: '高德打车|曹操出行|T3出行|享道出行|花小猪|如祺出行', match: 正则, field: 交易对方, category: 交通}
+  - {pattern: '哈啰|青桔|美团单车', match: 正则, field: 交易对方, category: 交通}
+  - {pattern: '中国铁路|铁路12306|12306', match: 正则, field: 交易对方, merchant: 铁路12306, category: 交通}
+  - {pattern: '东方航空|南方航空|中国国际航空|国航|海南航空|春秋航空|吉祥航空|厦门航空|四川航空|深圳航空', match: 正则, field: 交易对方, category: 交通}
+  - {pattern: '地铁|轨道交通|公交|城市通|一卡通|交通卡|公共交通', match: 正则, field: 交易对方, category: 交通}
+  - {pattern: '地铁|公交|乘车码|乘车', match: 正则, field: 商品说明, category: 交通}
+  - {pattern: '中国石化|中国石油|中石化|中石油|加油站|壳牌|充电桩|特来电|星星充电|ETC|停车', match: 正则, field: 交易对方, category: 交通}
+
+  # ---- 通讯网络 ----
+  - {pattern: '中国移动|中国联通|中国电信|中国广电', match: 正则, field: 交易对方, category: 通讯网络}
+  - {pattern: '话费|流量包|宽带', match: 正则, field: 商品说明, category: 通讯网络}
+
+  # ---- 居住 ----
+  - {pattern: '国家电网|电力|供电|水务|自来水|燃气|物业|自如|贝壳|链家', match: 正则, field: 交易对方, category: 居住}
+  - {pattern: '电费|水费|燃气费|物业费|房租', match: 正则, field: 商品说明, category: 居住}
+
+  # ---- 购物 ----
+  - {pattern: '京东', match: 包含, field: 交易对方, merchant: 京东, category: 购物}
+  - {pattern: '拼多多', match: 包含, field: 交易对方, merchant: 拼多多, category: 购物}
+  - {pattern: '唯品会|得物|天猫|淘宝', match: 正则, field: 交易对方, category: 购物}
+  - {pattern: 'UNIQLO|优衣库', match: 正则, field: 交易对方, merchant: 优衣库, category: 购物}
+  - {pattern: '无印良品|MUJI', match: 正则, field: 交易对方, merchant: 无印良品, category: 购物}
+  - {pattern: '宜家|IKEA|名创优品|迪卡侬|ZARA|H&M|Nike|耐克|阿迪达斯|adidas|安踏|李宁', match: 正则, field: 交易对方, category: 购物}
+
+  # ---- 日用（超市、便利店、生鲜）----
+  - {pattern: '盒马|沃尔玛|永辉|大润发|物美|华润万家|家乐福|山姆|Costco|叮咚买菜|朴朴|多多买菜|钱大妈|奥乐齐|ALDI', match: 正则, field: 交易对方, category: 日用}
+  - {pattern: '罗森|全家便利|FamilyMart|7-ELEVEn|7-11|美宜佳|便利蜂|易捷便利|喜士多', match: 正则, field: 交易对方, category: 日用}
+  - {pattern: '超市|便利店|生鲜|菜市场|屈臣氏|干洗|洗衣', match: 正则, field: 交易对方, category: 日用}
+
+  # ---- 娱乐 ----
+  - {pattern: 哔哩哔哩, match: 包含, field: 交易对方, merchant: 哔哩哔哩, category: 娱乐}
+  - {pattern: '猫眼|淘票票|万达电影|影城|影院|电影院|Steam|网易游戏|腾讯游戏|米哈游|KTV|剧本杀|密室', match: 正则, field: 交易对方, category: 娱乐}
+
+  # ---- 医疗健康 ----
+  - {pattern: '医院|诊所|卫生院|卫生服务中心|药房|药店|大药房|医药|口腔|体检|眼科', match: 正则, field: 交易对方, category: 医疗健康}
+
+  # ---- 教育学习 ----
+  - {pattern: '网易有道|得到App|极客时间|中国大学MOOC|新东方|学而思|驾校|书店|当当|多抓鱼', match: 正则, field: 交易对方, category: 教育学习}
+
+  # ---- 通用餐饮词（放最后，避免抢先匹配上面的品牌）----
+  - {pattern: '餐饮|饮食|餐厅|饭店|饭馆|面馆|小吃|火锅|烧烤|烤肉|串串|咖啡|奶茶|茶饮|烘焙|烘培|面包|甜品|食堂|快餐|麻辣烫|米线|饺子|包子|早餐|酒楼|食府|厨房|料理|寿司|披萨|汉堡|炸鸡|卤味|酸菜鱼|湘菜|川菜|粤菜|东北菜|菜馆', match: 正则, field: 交易对方, category: 餐饮}
+  - {pattern: '点餐|堂食|外卖|套餐|饮品', match: 正则, field: 商品说明, category: 餐饮}

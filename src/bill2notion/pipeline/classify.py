@@ -1,8 +1,9 @@
 """Stage 5 — classify by rules; summarise what is left for a model.
 
 Match order: user rules → agent rules → built-in merchant rules → platform
-category map (weak fallback, Alipay only). Within one source: exact before
-contains (longest pattern first) before regex. Rows already categorised by a
+category map (weak fallback, Alipay only). User/agent rules: exact before
+contains (longest pattern first) before regex; built-in rules keep their file
+order, so specific entries are listed first. Rows already categorised by a
 cleaning rule are left alone; rows whose flags exclude them from the model
 (personal transfers) are matched by user/agent rules only.
 """
@@ -120,6 +121,10 @@ class MerchantRule:
 
 
 def _order_key(rule: MerchantRule) -> tuple:
+    # Built-in rules keep their YAML order (specific rules are listed first);
+    # user/agent rules: exact before contains before regex, longest first.
+    if rule.source == "builtin":
+        return (SOURCES.index(rule.source), 0, 0)
     return (SOURCES.index(rule.source), MATCHES.index(rule.match), -len(rule.pattern))
 
 
