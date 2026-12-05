@@ -212,6 +212,17 @@
             "null"
           ]
         },
+        "matched_rule": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
         "raw": {
           "type": "object"
         }

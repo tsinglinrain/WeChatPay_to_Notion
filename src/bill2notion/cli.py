@@ -1,0 +1,539 @@
+"""``b2n`` — the command line used by people, cron jobs and agents alike.
+
+Every sub-command prints exactly one JSON object on stdout (``--human`` for a
+readable rendering). Errors print ``{"error": {"code", "message", "hint"}}``
+and exit non-zero. Logs go to stderr. Tokens and zip passwords are never
+printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import logging
+import os
+import platform
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from bill2notion import __version__
+from bill2notion.config import Config, load_config, load_dotenv
+from bill2notion.errors import B2NError
+from bill2notion.models import json_schema, json_schema_text
+from bill2notion.notion.client import NotionError
+from bill2notion.pipeline.normalize import CHINA_TZ
+
+log = logging.getLogger("bill2notion")
+
+EXIT_PARTIAL = 3  # push finished but some rows failed (see failed.jsonl)
+
+
+# ---------------------------------------------------------------------------
+# output
+# ---------------------------------------------------------------------------
+
+
+def _to_jsonable(value: Any) -> Any:
+    if hasattr(value, "to_dict"):
+        return value.to_dict()
+    raise TypeError(type(value).__name__)
+
+
+def emit(data: Any, human: bool = False) -> None:
+    if human:
+        import yaml
+
+        text = yaml.safe_dump(
+            json.loads(json.dumps(data, default=_to_jsonable, ensure_ascii=False)),
+            allow_unicode=True,
+            sort_keys=False,
+        )
+        sys.stdout.write(text)
+    else:
+        sys.stdout.write(
+            json.dumps(data, default=_to_jsonable, ensure_ascii=False, indent=2) + "\n"
+        )
+    sys.stdout.flush()
+
+
+def _utf8_streams() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            with contextlib.suppress(ValueError, OSError):
+                stream.reconfigure(encoding="utf-8")
+
+
+def _setup_logging(verbose: int) -> None:
+    level = logging.WARNING if verbose == 0 else logging.INFO if verbose == 1 else logging.DEBUG
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger("bill2notion")
+    root.handlers[:] = [handler]
+    root.setLevel(level)
+    root.propagate = False
+
+
+# ---------------------------------------------------------------------------
+# shared helpers
+# ---------------------------------------------------------------------------
+
+
+def _config(args: argparse.Namespace) -> Config:
+    return load_config(getattr(args, "config", None))
+
+
+def _mode(args: argparse.Namespace):
+    from bill2notion.notion.connect import detect_mode
+
+    return detect_mode(getattr(args, "mode", None))
+
+
+def _bills(client, config: Config, data_source_id: str | None = None):
+    from bill2notion.notion.connect import field_map, resolve_databases
+    from bill2notion.sinks.notion_direct import BillsDataSource
+
+    refs = resolve_databases(client, config) if not data_source_id else None
+    ds_id = data_source_id or (refs["bills"].data_source_id if refs and refs["bills"] else None)
+    if not ds_id:
+        raise B2NError(
+            "no_database",
+            "没有找到 Bill2Notion 账单库",
+            "运行 b2n init --parent <Notion 页面链接> 新建，或 b2n init --adopt <旧数据库链接> 纳管",
+            exit_code=2,
+        )
+    rules_id = (
+        refs["rules"].data_source_id if refs and refs.get("rules") else config.rules_data_source_id
+    )
+    return BillsDataSource(client, ds_id, field_map(config)), rules_id
+
+
+def _out_dir(args: argparse.Namespace) -> Path:
+    return Path(getattr(args, "out", None) or getattr(args, "dir", None) or "out")
+
+
+# ---------------------------------------------------------------------------
+# commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_doctor(args: argparse.Namespace) -> dict:
+    from bill2notion.notion.connect import resolve_databases
+
+    deps = {}
+    for module in ("pyzipper", "openpyxl", "yaml", "notion_client"):
+        try:
+            __import__(module)
+            deps[module] = True
+        except ImportError:
+            deps[module] = False
+    decision = _mode(args)
+    config = _config(args)
+    report: dict[str, Any] = {
+        "version": __version__,
+        "python": platform.python_version(),
+        "python_ok": sys.version_info >= (3, 10),
+        "dependencies": deps,
+        **decision.to_dict(),
+        "config_path": str(config.path),
+        "config_exists": config.path.exists(),
+        "databases": {"bills": None, "rules": None},
+    }
+    next_steps: list[str] = []
+    if decision.mode == "direct":
+        from bill2notion.notion.connect import connect
+
+        refs = resolve_databases(connect(), config)
+        report["databases"] = {role: ref.to_dict() if ref else None for role, ref in refs.items()}
+        if not refs["bills"]:
+            next_steps.append("b2n init --parent <Notion 页面链接>（或 --adopt <旧账单库链接>）")
+        next_steps.append("b2n parse <账单文件> --password <解压密码> --out out/")
+    else:
+        next_steps += [
+            "用 Notion MCP 查找标题为“Bill2Notion · 账单”“Bill2Notion · 商户规则”的数据库；没有则运行 b2n schema --ddl 并用 notion-create-database 建库",
+            "用 Notion MCP 查询账单期内已有的 Import Key 保存为 existing_keys.json，规则库保存为 rules.json",
+            "b2n parse <账单文件> --password <解压密码> --existing existing_keys.json --rules rules.json --data-source-id <账单库 data source id> --out out/",
+        ]
+    report["next_steps"] = next_steps
+    return report
+
+
+def cmd_init(args: argparse.Namespace) -> dict:
+    from bill2notion.notion.connect import base_categories, connect, field_map
+    from bill2notion.notion.init import adopt_database, find_managed, init_databases
+
+    config = _config(args)
+    client = connect()
+    categories = base_categories(config, args.categories)
+    if args.adopt:
+        outcome = adopt_database(
+            client,
+            args.adopt,
+            categories=categories,
+            field_map=field_map(config),
+            parent=args.parent,
+            backfill=not args.no_backfill,
+        )
+        refs = {"bills": outcome["bills"], "rules": outcome["rules"]}
+        legacy = outcome["legacy_category_options"]
+        if legacy:
+            ignore = list(dict.fromkeys((config.categories.get("ignore") or []) + legacy))
+            config.categories["ignore"] = ignore
+        extra = {"backfill": outcome["backfill"], "ignored_legacy_categories": legacy}
+    elif args.parent:
+        refs = init_databases(client, args.parent, categories, field_map(config))
+        extra = {}
+    else:
+        refs = {role: find_managed(client, role) for role in ("bills", "rules")}
+        if not refs["bills"]:
+            raise B2NError(
+                "missing_argument",
+                "首次使用需要指定放数据库的 Notion 页面",
+                "b2n init --parent <页面链接>；该页面需先在 ··· → Connections 中添加你的集成",
+                exit_code=2,
+            )
+        extra = {}
+
+    for role, ref in refs.items():
+        if ref:
+            config.notion[f"{role}_database_id"] = ref.database_id
+            config.notion[f"{role}_data_source_id"] = ref.data_source_id
+    saved = None
+    if not args.no_save:
+        saved = str(config.save())
+    return {
+        "databases": {r: ref.to_dict() if ref else None for r, ref in refs.items()},
+        "config_saved": saved,
+        **extra,
+    }
+
+
+def cmd_schema(args: argparse.Namespace) -> Any:
+    from bill2notion.notion.connect import base_categories
+    from bill2notion.notion.schema import ddl_bundle
+
+    if args.json_schema:
+        if args.human:
+            return json_schema()
+        sys.stdout.write(json_schema_text())
+        return None
+    return {
+        "databases": ddl_bundle(base_categories(_config(args), args.categories)),
+        "instructions": (
+            "对每一项调用官方 Notion MCP 的 notion-create-database：parent 为用户指定的页面，"
+            "title / description / schema 原样传入；description 中的 bill2notion 标记用于之后重新找到数据库，不要删改。"
+            "记下返回的 data source id（collection://…）。"
+        ),
+    }
+
+
+def _load_rules_option(path: str | None):
+    from bill2notion.pipeline.classify import load_rules_file
+
+    if not path:
+        return [], None
+    try:
+        return load_rules_file(path)
+    except FileNotFoundError:
+        raise B2NError(
+            "file_not_found", f"找不到规则文件：{Path(path).name}", exit_code=2
+        ) from None
+    except ValueError as exc:
+        raise B2NError("bad_rules_file", f"规则文件有误：{exc}") from exc
+
+
+def cmd_parse(args: argparse.Namespace) -> dict:
+    from bill2notion.notion.connect import base_categories, categories_from_options
+    from bill2notion.pipeline.classify import RuleSet
+    from bill2notion.pipeline.dedup import load_existing
+    from bill2notion.pipeline.run import ParseOptions, parse_bill
+    from bill2notion.workspace import save_result
+
+    config = _config(args)
+    out_dir = _out_dir(args)
+    password = args.password or os.environ.get("B2N_ZIP_PASSWORD") or None
+    decision = _mode(args)
+    categories = base_categories(config, args.categories)
+    extra_rules, file_categories = _load_rules_option(args.rules)
+    if file_categories and not args.categories:
+        categories = categories.restricted_to(file_categories)
+
+    existing = load_existing(args.existing) if args.existing else None
+    bills_ds_id = args.data_source_id
+    rules_ds_id = None
+    if decision.mode == "direct":
+        from bill2notion.notion.connect import connect
+        from bill2notion.notion.rules_db import read_rules
+
+        bills, rules_ds_id = _bills(connect(), config, args.data_source_id)
+        bills_ds_id = bills.id
+        if not args.categories:
+            categories = categories_from_options(
+                categories, bills.select_options("category"), config
+            )
+        if rules_ds_id and not args.rules:
+            extra_rules = read_rules(bills.client, rules_ds_id)
+        if existing is None:
+            existing = bills.existing_rows
+
+    options = ParseOptions(
+        password=password,
+        existing=existing,
+        rules=RuleSet.builtin().with_rules(extra_rules),
+        categories=categories,
+        mark_unclassified=args.no_model,
+    )
+    result = parse_bill(args.file, options)
+    meta = {
+        "mode": decision.mode,
+        "mode_reason": decision.reason,
+        "bills_data_source_id": bills_ds_id,
+        "rules_data_source_id": rules_ds_id or args.rules_data_source_id,
+        "categories": categories.by_kind(),
+        "parsed_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
+    }
+    files = save_result(out_dir, result, meta)
+    files.update(_write_handoff(out_dir, result, meta))
+    summary = result.to_dict(include_transactions=False)
+    summary["mode"] = decision.mode
+    summary["files"] = files
+    summary["next"] = _next_after_parse(result, decision.mode, out_dir)
+    return summary
+
+
+def _write_handoff(out_dir: Path, result, meta: dict) -> dict[str, str]:
+    """MCP mode: (re)write pages_NNN.json for the agent. Defined in sinks.mcp_payload."""
+    try:
+        from bill2notion.sinks.mcp_payload import write_page_batches
+    except ImportError:  # pragma: no cover
+        return {}
+    if meta.get("mode") != "mcp":
+        return {}
+    return write_page_batches(out_dir, result, meta)
+
+
+def _next_after_parse(result, mode: str, out_dir: Path) -> list[str]:
+    steps = []
+    if result.unknown_merchants:
+        steps.append(
+            f"为 unknown_merchants 中的 {len(result.unknown_merchants)} 个商户分类，写 classifications.json，"
+            f"再运行 b2n apply --classifications classifications.json --out {out_dir}"
+        )
+    if mode == "direct":
+        steps.append(f"b2n push {out_dir}")
+    else:
+        steps.append(f"把 {out_dir}/pages_NNN.json 逐个原样交给 Notion MCP 的 notion-create-pages")
+    steps.append(f"b2n summary {out_dir}")
+    return steps
+
+
+def cmd_push(args: argparse.Namespace) -> tuple[dict, int]:
+    from bill2notion.notion.connect import connect
+    from bill2notion.sinks.notion_direct import DirectWriter, make_batch_id
+    from bill2notion.workspace import FAILED, PUSH_RESULT, load_result, write_json
+
+    out_dir = _out_dir(args)
+    result, meta = load_result(out_dir)
+    config = _config(args)
+    client = connect()
+    bills, rules_ds_id = _bills(
+        client, config, args.data_source_id or meta.get("bills_data_source_id")
+    )
+    batch = args.batch or make_batch_id(result.source.platform)
+    report = DirectWriter(bills, concurrency=args.concurrency).write(
+        result.transactions,
+        batch=batch,
+        updates=result.updates,
+        period=result.source.period,
+        failed_path=out_dir / FAILED,
+    )
+    output: dict[str, Any] = {"push": report.to_dict()}
+    rules_ds_id = rules_ds_id or meta.get("rules_data_source_id")
+    try:
+        from bill2notion.notion.rules_db import push_rules
+    except ImportError:  # pragma: no cover
+        push_rules = None
+    if push_rules is not None and rules_ds_id:
+        output["rules"] = push_rules(client, rules_ds_id, out_dir, result)
+    write_json(out_dir / PUSH_RESULT, output)
+    if report.failed:
+        output["hint"] = (
+            f"{len(report.failed)} 行写入失败，详见 {out_dir / FAILED}；修复后重新运行同一命令即可续传（已写入的行不会重复）"
+        )
+        return output, EXIT_PARTIAL
+    return output, 0
+
+
+def cmd_rollback(args: argparse.Namespace) -> dict:
+    from bill2notion.notion.connect import connect
+    from bill2notion.sinks.notion_direct import DirectWriter
+
+    decision = _mode(args)
+    if decision.mode != "direct":
+        return {
+            "mode": "mcp",
+            "batch": args.batch,
+            "instructions": (
+                "用 Notion MCP 的 notion-query-data-sources（rows 模式）查询账单库中 "
+                f"“Import Batch” 等于 “{args.batch}” 的行，确认数量后把这些页面移入回收站。"
+            ),
+            "query": {
+                "mode": "rows",
+                "filter": {
+                    "type": "group",
+                    "operator": "and",
+                    "filters": [
+                        {
+                            "type": "property",
+                            "property": "Import Batch",
+                            "propertyType": "text",
+                            "operator": "string_is",
+                            "value": {"type": "exact", "value": args.batch},
+                        }
+                    ],
+                },
+                "filter_properties": ["Name", "Import Key"],
+            },
+        }
+    bills, _ = _bills(connect(), _config(args), args.data_source_id)
+    return DirectWriter(bills).rollback(args.batch, dry_run=args.dry_run)
+
+
+# ---------------------------------------------------------------------------
+# parser
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--human", action="store_true", help="人读格式输出（默认 JSON）")
+    common.add_argument("--config", help="配置文件路径（默认 ~/.config/bill2notion/config.toml）")
+    common.add_argument("-v", "--verbose", action="count", default=0, help="在 stderr 输出日志")
+
+    mode = argparse.ArgumentParser(add_help=False)
+    mode.add_argument(
+        "--mode", choices=("direct", "mcp"), help="强制直连或 MCP 模式（默认自动判断）"
+    )
+
+    parser = argparse.ArgumentParser(prog="b2n", description="把微信支付/支付宝账单导入 Notion")
+    parser.add_argument("--version", action="version", version=f"bill2notion {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+
+    p = sub.add_parser(
+        "doctor", parents=[common, mode], help="检查依赖、判断直连/MCP 模式、查找数据库"
+    )
+    p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser(
+        "init", parents=[common], help="在 Notion 页面下建账单库和商户规则库，或纳管旧库"
+    )
+    p.add_argument("--parent", help="放数据库的 Notion 页面（链接或 ID）")
+    p.add_argument("--adopt", help="纳管已有的账单数据库（链接或 ID）")
+    p.add_argument("--categories", help="分类：逗号分隔或 YAML 文件")
+    p.add_argument("--no-backfill", action="store_true", help="纳管时不回填历史行的 Import Key")
+    p.add_argument("--no-save", action="store_true", help="不写本地配置文件")
+    p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("schema", parents=[common], help="输出建库 DDL（MCP 模式）或 JSON Schema")
+    p.add_argument(
+        "--ddl", action="store_true", help="输出 notion-create-database 用的 CREATE TABLE（默认）"
+    )
+    p.add_argument(
+        "--json-schema", action="store_true", help="输出 ParseResult / Transaction 的 JSON Schema"
+    )
+    p.add_argument("--categories", help="分类：逗号分隔或 YAML 文件")
+    p.set_defaults(func=cmd_schema)
+
+    p = sub.add_parser(
+        "parse", parents=[common, mode], help="流水线 1–6：读取、解析、规范化、清洗、规则分类、去重"
+    )
+    p.add_argument("file", help="账单文件：.zip / .xlsx / .csv")
+    p.add_argument("--password", help="zip 解压密码（也可用环境变量 B2N_ZIP_PASSWORD）")
+    p.add_argument("--existing", help="已有记录文件（MCP 模式由 agent 查询后保存）")
+    p.add_argument("--rules", help="商户规则文件（MCP 模式由 agent 从规则库导出）")
+    p.add_argument("--categories", help="分类：逗号分隔或 YAML 文件（默认以数据库选项为准）")
+    p.add_argument("--data-source-id", help="账单库 data source id")
+    p.add_argument("--rules-data-source-id", help="商户规则库 data source id（MCP 模式写新规则用）")
+    p.add_argument(
+        "--no-model", action="store_true", help="不交给模型：未知商户直接标记 needs_review"
+    )
+    p.add_argument("--out", default="out", help="输出目录（默认 out）")
+    p.set_defaults(func=cmd_parse)
+
+    p = sub.add_parser("push", parents=[common], help="直连模式写入 Notion")
+    p.add_argument("dir", nargs="?", default="out", help="parse 的输出目录")
+    p.add_argument("--data-source-id", help="账单库 data source id（默认用 parse 时的）")
+    p.add_argument("--batch", help="Import Batch 标识（默认 “时间 平台”）")
+    p.add_argument("--concurrency", type=int, default=3, help="并发写入数（默认 3）")
+    p.set_defaults(func=cmd_push)
+
+    p = sub.add_parser(
+        "rollback", parents=[common, mode], help="把某个 Import Batch 的行移入回收站"
+    )
+    p.add_argument("--batch", required=True, help="Import Batch 标识")
+    p.add_argument("--dry-run", action="store_true", help="只列出，不删除")
+    p.add_argument("--data-source-id", help="账单库 data source id")
+    p.set_defaults(func=cmd_rollback)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_streams()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _setup_logging(getattr(args, "verbose", 0))
+    load_dotenv(Path.cwd() / ".env")
+    human = getattr(args, "human", False)
+    try:
+        outcome = args.func(args)
+        code = 0
+        if isinstance(outcome, tuple):
+            outcome, code = outcome
+        if outcome is not None:
+            emit(outcome, human)
+        return code
+    except B2NError as err:
+        emit(err.to_dict(), human)
+        return err.exit_code
+    except NotionError as err:
+        hint = None
+        if err.status == 401:
+            hint = "NOTION_TOKEN 无效或已被撤销"
+        elif err.status in (403, 404):
+            hint = "确认目标页面/数据库已在 ··· → Connections 中添加了你的集成"
+        elif err.retryable:
+            hint = "Notion 暂时不可用，稍后重试同一命令即可"
+        emit({"error": {"code": f"notion_{err.code}", "message": err.message, "hint": hint}}, human)
+        return 1
+    except KeyboardInterrupt:
+        emit(
+            {
+                "error": {
+                    "code": "interrupted",
+                    "message": "已中断",
+                    "hint": "重新运行同一命令即可续传",
+                }
+            },
+            human,
+        )
+        return 130
+    except Exception as exc:  # pragma: no cover - last resort, keep JSON contract
+        log.exception("unexpected error")
+        emit(
+            {
+                "error": {
+                    "code": "internal_error",
+                    "message": f"{type(exc).__name__}: {exc}",
+                    "hint": "加 -v 查看详细日志，并反馈 issue",
+                }
+            },
+            human,
+        )
+        return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

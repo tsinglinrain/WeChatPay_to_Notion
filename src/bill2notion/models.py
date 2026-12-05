@@ -88,6 +88,8 @@ class Transaction:
     # Bookkeeping that is not part of the public schema: which rule classified
     # this row ("user" / "agent" / "builtin" / "platform" / "cleaning" / "model").
     classified_by: str | None = None
+    # [field, match, pattern] of the user/agent/builtin rule that matched, for Hits.
+    matched_rule: list[str] | None = None
 
     @property
     def key(self) -> str:
@@ -133,6 +135,8 @@ class Transaction:
         }
         if self.classified_by is not None:
             data["classified_by"] = self.classified_by
+        if self.matched_rule is not None:
+            data["matched_rule"] = list(self.matched_rule)
         if include_raw:
             data["raw"] = dict(self.raw)
         return data
@@ -159,6 +163,7 @@ class Transaction:
             linked_key=data.get("linked_key"),
             raw=dict(data.get("raw") or {}),
             classified_by=data.get("classified_by"),
+            matched_rule=list(data["matched_rule"]) if data.get("matched_rule") else None,
         )
 
 
@@ -325,6 +330,12 @@ TRANSACTION_JSON_SCHEMA: dict[str, Any] = {
         "flags": {"type": "array", "items": {"enum": ALL_FLAGS}, "uniqueItems": True},
         "linked_key": _NULLABLE_STRING,
         "classified_by": _NULLABLE_STRING,
+        "matched_rule": {
+            "type": ["array", "null"],
+            "items": {"type": "string"},
+            "minItems": 3,
+            "maxItems": 3,
+        },
         "raw": {"type": "object"},
     },
     "additionalProperties": False,
