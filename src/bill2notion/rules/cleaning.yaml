@@ -1,0 +1,89 @@
+# 清洗规则（stage 4）。规则是数据，不写在代码里；每条规则在 tests/test_clean.py
+# 里都有对应的样例行。按顺序匹配，一行可以命中多条规则。
+#
+# 条件：
+#   field:      Transaction 字段：status / title / platform_category / counterparty /
+#               payment_method / direction / remarks
+#   platform:   可选，wechatpay 或 alipay
+#   比较方式（任选一个）：equals / in / contains / contains_any / startswith / regex
+#   when:       {any: [条件...]} 或 {all: [条件...]}
+#   unless_flags: 行上已有这些标记时跳过本规则
+#
+# 动作：
+#   skip: true              不写入 Notion，只计入 stats
+#   direction: income       改写收支方向（expense / income / neutral）
+#   category: 内部流转       直接归类，不再走商户规则和模型
+#   category_by_direction:  按收支方向归类，例如 {income: 转账收入}
+#   pair_refund: true       按商户单号（其次交易单号前缀）配对原交易：
+#                           退款行写 linked_key，原交易打 refunded
+#   exclude_from_model: true  未分类时也不汇总进 unknown_merchants（例如个人转账，
+#                           避免把联系人姓名发给模型）
+#
+# 状态文字来自真实账单（2026-12 微信 xlsx、2024-08 支付宝 csv）；未出现在样本里的写法
+# （如微信退款行、待收货）按平台常见文案编写，遇到新写法请补充规则和测试样例。
+version: 1
+rules:
+  - flag: closed
+    description: 交易关闭 / 已关闭 / 对方已退还——钱没有真正发生转移
+    skip: true
+    when:
+      any:
+        - {platform: alipay, field: status, equals: 交易关闭}
+        - {platform: wechatpay, field: status, contains: 已关闭}
+        - {platform: wechatpay, field: status, contains: 已退还}
+
+  - flag: refund
+    description: 退款到账的那一行
+    direction: income
+    category: 退款
+    pair_refund: true
+    when:
+      any:
+        - {platform: alipay, field: status, equals: 退款成功}
+        - {platform: alipay, field: title, startswith: 退款}
+        - {platform: wechatpay, field: platform_category, contains: 退款}
+
+  - flag: refunded
+    description: 被退款的原交易（全额或部分）
+    unless_flags: [refund]
+    when:
+      any:
+        - {platform: wechatpay, field: status, regex: '^已(全额)?退款'}
+
+  - flag: internal_transfer
+    description: 自己账户之间的资金流转，不是收入也不是支出
+    direction: neutral
+    category: 内部流转
+    unless_flags: [refund]
+    when:
+      any:
+        - {platform: wechatpay, field: platform_category, regex: '零钱提现|零钱充值|零钱通|理财通'}
+        - {platform: alipay, field: title, regex: '^余额宝-.*(转入|转出)|转入余额宝|转出到|^提现-|^充值-'}
+        - {platform: alipay, field: platform_category, equals: 投资理财}
+
+  - flag: credit_repayment
+    description: 信用卡 / 花呗还款，避免和实际消费重复计算
+    direction: neutral
+    category: 内部流转
+    when:
+      any:
+        - {field: title, regex: '信用卡还款|花呗.*还款|还款.*花呗'}
+        - {field: platform_category, regex: '信用卡还款|信用借还'}
+
+  - flag: p2p_transfer
+    description: 个人之间的转账和红包；保留收支方向，收入归“转账收入”，支出交给用户
+    category_by_direction: {income: 转账收入}
+    exclude_from_model: true
+    unless_flags: [refund, internal_transfer, credit_repayment]
+    when:
+      any:
+        - {platform: alipay, field: platform_category, equals: 转账红包}
+        - {platform: wechatpay, field: platform_category, regex: '^(转账|微信红包|群收款)'}
+
+  - flag: pending
+    description: 未完结的交易，下次导入时若状态变化则更新该行
+    unless_flags: [closed]
+    when:
+      any:
+        - {field: status, regex: '^(等待|待)'}
+        - {field: status, contains_any: [处理中, 未收钱, 未领取]}
