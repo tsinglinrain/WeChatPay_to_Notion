@@ -168,5 +168,19 @@ cython_debug/
 微信支付账单*.csv
 attachment/
 bill_csv_raw/
-*test*
+# local scratch scripts (keep tests/ tracked)
+/test_*.py
+/*_test.py
 .vscode/
+
+# Bill2Notion runtime output — never commit real bills
+/out/
+/data/
+/logs/
+failed.jsonl
+/*.xlsx
+/*.zip
+/*.csv
+微信支付账单*
+支付宝交易明细*
+.ruff_cache/
