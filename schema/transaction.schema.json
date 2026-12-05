@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tsinglinrain/WeChatPay_to_Notion/schema/transaction.schema.json",
+  "title": "Bill2Notion ParseResult",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "source",
+    "stats",
+    "unknown_merchants",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "file",
+        "platform"
+      ],
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "platform": {
+          "enum": [
+            "wechatpay",
+            "alipay"
+          ]
+        },
+        "period": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "format": "date"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "transactions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Transaction"
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Transaction"
+      }
+    },
+    "duplicates": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "updates": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "unknown_merchants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UnknownMerchant"
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "Transaction": {
+      "type": "object",
+      "required": [
+        "key",
+        "platform",
+        "transaction_id",
+        "occurred_at",
+        "direction",
+        "amount",
+        "currency",
+        "title",
+        "counterparty",
+        "platform_category",
+        "payment_method",
+        "status",
+        "remarks",
+        "flags"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z]+:.+$",
+          "description": "<platform>:<transaction_id>, globally unique"
+        },
+        "platform": {
+          "enum": [
+            "wechatpay",
+            "alipay"
+          ]
+        },
+        "transaction_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "merchant_order_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "occurred_at": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}[+-]\\d{2}:\\d{2}$",
+          "description": "ISO 8601 with explicit offset, e.g. 2024-08-13T12:34:56+08:00"
+        },
+        "direction": {
+          "enum": [
+            "expense",
+            "income",
+            "neutral"
+          ]
+        },
+        "amount": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d{2}$",
+          "description": "positive decimal string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "counterparty": {
+          "type": "string"
+        },
+        "merchant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "platform_category": {
+          "type": "string"
+        },
+        "payment_method": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "remarks": {
+          "type": "string"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "closed",
+              "refund",
+              "refunded",
+              "internal_transfer",
+              "credit_repayment",
+              "p2p_transfer",
+              "pending",
+              "needs_review"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "linked_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "classified_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "raw": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "UnknownMerchant": {
+      "type": "object",
+      "required": [
+        "counterparty",
+        "sample_titles",
+        "count",
+        "total_amount"
+      ],
+      "properties": {
+        "counterparty": {
+          "type": "string"
+        },
+        "sample_titles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 3
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "total_amount": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d{2}$"
+        },
+        "direction": {
+          "enum": [
+            "expense",
+            "income",
+            "neutral"
+          ]
+        },
+        "platform_categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
