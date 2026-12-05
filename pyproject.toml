@@ -60,3 +60,7 @@ extend-exclude = ["src/adapters", "src/config", "src/core", "src/data_processing
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 ignore = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bill2notion"]
+known-local-folder = ["builders", "fake_notion"]

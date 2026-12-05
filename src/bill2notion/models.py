@@ -211,7 +211,9 @@ class SourceInfo:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SourceInfo:
         period = data.get("period")
-        return cls(file=data["file"], platform=data["platform"], period=tuple(period) if period else None)
+        return cls(
+            file=data["file"], platform=data["platform"], period=tuple(period) if period else None
+        )
 
 
 @dataclass
@@ -251,7 +253,9 @@ class ParseResult:
         return cls(
             source=SourceInfo.from_dict(data["source"]),
             transactions=[Transaction.from_dict(t) for t in data.get("transactions") or []],
-            unknown_merchants=[UnknownMerchant.from_dict(m) for m in data.get("unknown_merchants") or []],
+            unknown_merchants=[
+                UnknownMerchant.from_dict(m) for m in data.get("unknown_merchants") or []
+            ],
             warnings=list(data.get("warnings") or []),
             stats=dict(data.get("stats") or {}),
             categories=list(data.get("categories") or []),
@@ -274,12 +278,27 @@ _NULLABLE_STRING = {"type": ["string", "null"]}
 TRANSACTION_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": [
-        "key", "platform", "transaction_id", "occurred_at", "direction", "amount",
-        "currency", "title", "counterparty", "platform_category", "payment_method",
-        "status", "remarks", "flags",
+        "key",
+        "platform",
+        "transaction_id",
+        "occurred_at",
+        "direction",
+        "amount",
+        "currency",
+        "title",
+        "counterparty",
+        "platform_category",
+        "payment_method",
+        "status",
+        "remarks",
+        "flags",
     ],
     "properties": {
-        "key": {"type": "string", "pattern": "^[a-z]+:.+$", "description": "<platform>:<transaction_id>, globally unique"},
+        "key": {
+            "type": "string",
+            "pattern": "^[a-z]+:.+$",
+            "description": "<platform>:<transaction_id>, globally unique",
+        },
         "platform": {"enum": [p.value for p in Platform]},
         "transaction_id": {"type": "string", "minLength": 1},
         "merchant_order_id": _NULLABLE_STRING,
@@ -289,7 +308,11 @@ TRANSACTION_JSON_SCHEMA: dict[str, Any] = {
             "description": "ISO 8601 with explicit offset, e.g. 2024-08-13T12:34:56+08:00",
         },
         "direction": {"enum": [d.value for d in Direction]},
-        "amount": {"type": "string", "pattern": r"^\d+\.\d{2}$", "description": "positive decimal string"},
+        "amount": {
+            "type": "string",
+            "pattern": r"^\d+\.\d{2}$",
+            "description": "positive decimal string",
+        },
         "currency": {"type": "string"},
         "title": {"type": "string"},
         "counterparty": {"type": "string"},
