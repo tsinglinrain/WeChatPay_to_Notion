@@ -401,6 +401,86 @@ def cmd_rollback(args: argparse.Namespace) -> dict:
     return DirectWriter(bills).rollback(args.batch, dry_run=args.dry_run)
 
 
+def cmd_import(args: argparse.Namespace) -> tuple[dict, int]:
+    """parse + push in one go (direct mode): for cron jobs and main.py."""
+    out_dir = _out_dir(args)
+    parse_args = argparse.Namespace(
+        config=args.config,
+        mode="direct",
+        file=args.file,
+        password=args.password,
+        existing=None,
+        rules=None,
+        categories=args.categories,
+        data_source_id=args.data_source_id,
+        rules_data_source_id=None,
+        no_model=True,
+        out=str(out_dir),
+    )
+    parsed = cmd_parse(parse_args)
+    pushed, code = cmd_push(
+        argparse.Namespace(
+            config=args.config,
+            dir=str(out_dir),
+            data_source_id=args.data_source_id,
+            batch=args.batch,
+            concurrency=3,
+        )
+    )
+    return {
+        "source": parsed["source"],
+        "stats": parsed["stats"],
+        "warnings": parsed["warnings"],
+        **pushed,
+    }, code
+
+
+def cmd_fetch_email(args: argparse.Namespace) -> tuple[dict, int]:
+    from bill2notion.ingest.email_source import fetch_bills
+
+    missing = [
+        k for k in ("EMAIL_USERNAME", "EMAIL_PASSWORD", "EMAIL_IMAP_URL") if not os.environ.get(k)
+    ]
+    if missing:
+        raise B2NError(
+            "missing_email_config",
+            f"缺少环境变量：{', '.join(missing)}",
+            "在 .env 中配置邮箱（IMAP 授权码），或直接用 b2n parse 处理手动下载的账单",
+            exit_code=2,
+        )
+    platforms = args.platform or ["wechatpay", "alipay"]
+    bills = fetch_bills(
+        platforms,
+        username=os.environ["EMAIL_USERNAME"],
+        password=os.environ["EMAIL_PASSWORD"],
+        imap_host=os.environ["EMAIL_IMAP_URL"],
+        dest=Path(args.dest),
+    )
+    output: dict[str, Any] = {"fetched": [b.to_dict() for b in bills]}
+    code = 0
+    if args.do_import:
+        imports = []
+        for bill in bills:
+            try:
+                result, rc = cmd_import(
+                    argparse.Namespace(
+                        config=args.config,
+                        file=str(bill.path),
+                        password=args.password or bill.password,
+                        categories=None,
+                        data_source_id=None,
+                        batch=None,
+                        out=str(Path(args.out) / bill.platform),
+                    )
+                )
+            except B2NError as err:
+                result, rc = {"platform": bill.platform, **err.to_dict()}, err.exit_code
+            imports.append(result)
+            code = code or rc
+        output["imports"] = imports
+    return output, code
+
+
 # ---------------------------------------------------------------------------
 # parser
 # ---------------------------------------------------------------------------
@@ -476,6 +556,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="只列出，不删除")
     p.add_argument("--data-source-id", help="账单库 data source id")
     p.set_defaults(func=cmd_rollback)
+
+    p = sub.add_parser(
+        "import", parents=[common], help="直连模式一步完成 parse + push（定时任务用）"
+    )
+    p.add_argument("file", help="账单文件：.zip / .xlsx / .csv")
+    p.add_argument("--password", help="zip 解压密码（也可用环境变量 B2N_ZIP_PASSWORD）")
+    p.add_argument("--categories", help="分类：逗号分隔或 YAML 文件")
+    p.add_argument("--data-source-id", help="账单库 data source id")
+    p.add_argument("--batch", help="Import Batch 标识")
+    p.add_argument("--out", default="out", help="输出目录（默认 out）")
+    p.set_defaults(func=cmd_import)
+
+    p = sub.add_parser(
+        "fetch-email", parents=[common], help="（可选）从邮箱下载账单压缩包，可接着导入"
+    )
+    p.add_argument(
+        "--platform", action="append", choices=("wechatpay", "alipay"), help="可重复；默认两个都取"
+    )
+    p.add_argument("--dest", default="data/attachment", help="压缩包保存目录")
+    p.add_argument("--password", help="解压密码（默认从“<平台>解压密码123456”邮件中读取）")
+    p.add_argument("--import", dest="do_import", action="store_true", help="下载后直接导入 Notion")
+    p.add_argument("--out", default="out", help="导入时的输出目录")
+    p.set_defaults(func=cmd_fetch_email)
 
     return parser
 

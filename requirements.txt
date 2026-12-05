@@ -1,8 +1,7 @@
-requests
-python-dotenv
-pandas
-lxml
+# Prefer `uv sync` (pyproject.toml). This file is kept for
+# `pip install -r requirements.txt` followed by `python main.py`.
+pyzipper>=0.3.6
+openpyxl>=3.1
+PyYAML>=6.0
+tomli>=2.0; python_version < "3.11"
 notion-client>=2.6.0
-patool
-pyzipper
-openpyxl

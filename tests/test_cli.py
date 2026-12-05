@@ -131,3 +131,13 @@ def test_token_never_printed(capsys, fake, direct, bill):
     for argv in (("doctor",), ("parse", bill, "--out", "out"), ("push", "out")):
         cli.main(list(argv))
         assert "secret_test" not in capsys.readouterr().out
+
+
+def test_import_is_parse_plus_push(capsys, fake, direct, bill):
+    out = run(capsys, "init", "--parent", fake.add_parent_page())[1]
+    bills_ds = out["databases"]["bills"]["data_source_id"]
+    code, out = run(capsys, "import", bill, "--out", "imp")
+    assert code == 0 and out["push"]["created"] == 12
+    assert out["stats"]["needs_review"] > 0  # no model in CLI import: unknown merchants flagged
+    code, out = run(capsys, "import", bill, "--out", "imp")
+    assert out["push"]["created"] == 0 and len(fake.rows(bills_ds)) == 12

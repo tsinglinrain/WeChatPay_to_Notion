@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-notion = ["notion-client>=2.4.0"]
+notion = ["notion-client>=2.6.0"]
 
 [project.scripts]
 b2n = "bill2notion.cli:main"
@@ -33,7 +33,7 @@ Homepage = "https://github.com/tsinglinrain/WeChatPay_to_Notion"
 dev = [
     "pytest>=8",
     "ruff>=0.6",
-    "notion-client>=2.4.0",
+    "notion-client>=2.6.0",
 ]
 
 [build-system]
