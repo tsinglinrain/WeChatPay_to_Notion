@@ -6,8 +6,8 @@
   <img alt="Static Badge" src="https://img.shields.io/badge/Notion-Integration-black">
   <img alt="Static Badge" src="https://img.shields.io/badge/Bill-WeChat%20Pay-1AAD19">
   <img alt="Static Badge" src="https://img.shields.io/badge/Bill-Alipay-1890FF">
-  <a href="https://github.com/ambv/black"><img alt="Static Badge" src="https://img.shields.io/badge/code_style-black-black"></a>
-  <img alt="Static Badge" src="https://img.shields.io/badge/Python-3-green">
+  <a href="https://github.com/astral-sh/ruff"><img alt="Static Badge" src="https://img.shields.io/badge/code_style-ruff-black"></a>
+  <img alt="Static Badge" src="https://img.shields.io/badge/Python-%E2%89%A53.10-green">
   <a href="https://github.com/ramnes/notion-sdk-py"><img alt="Static Badge" src="https://img.shields.io/badge/notion--sdk--py-notion--client-blue"></a>
 </p>
 
@@ -42,33 +42,52 @@
 > 灵感来源于**少数派**的[这篇文章](https://sspai.com/post/66658)，感谢少数派提供的思路。
 
 
-## 实现思路
+## 这是什么
 
-微信或支付宝软件中手动点击获取账单，随后微信或支付宝把账单下载链接发送至邮箱，解压密码发送至微信或支付宝。
-然后我在把微信或者支付宝的解压密码，自己邮箱发送给自己邮箱。
-随后本项目中代码实现从邮箱中下载压缩包，解压，复制转移，格式化成标准csv文件，数据处理，最后利用Notion API上传。
-对于用户而言，配置好`.env`中的各种参数，
-最后运行本项目的`main.py`函数，就可实现账单上传。
+Bill2Notion 把微信支付、支付宝官方导出的账单（`.zip` / `.xlsx` / `.csv`）导入 Notion 记账数据库：
 
+- **不重复**：每行带 `Import Key`（`平台:交易单号`），同一份账单导入多少次都只有一份；直连模式下，交易状态变化（例如后来退款）会更新原行。
+- **时间正确**：时间按 `+08:00` 写入，Notion 里显示的时间与账单一致。
+- **清洗**：交易关闭的行不写入；退款、零钱通/余额宝等内部流转、信用卡/花呗还款、个人转账、处理中的交易都会打上 `Flags` 标记，退款还会关联到原交易。
+- **分类**：先按规则（你的规则 → agent 学到的规则 → 内置常见商户 → 支付宝交易分类）归类，剩下的未知商户交给 AI 判断，判断结果沉淀为新规则，越用越省事。
+- **可回滚**：每次导入带 `Import Batch`，`b2n rollback --batch <id>` 一键撤销整批。
+- **自动建库**：`b2n init` 在你指定的页面下建好账单库和商户规则库；老用户可以用 `--adopt` 纳管原来的数据库。
 
-## 快速开始
+## 三种用法
 
-- 开通某个邮箱的IMAP协议，请自行互联网搜寻。
-- 这里给163邮箱的开通流程作为示例，[帮助中心_常见问题IMAP (163.com)](https://help.mail.163.com/faqDetail.do?code=d7a5dc8471cd0c0e8b4b8f4f8e49998b374173cfe9171305fa1ce630d7f67ac2a5feb28b66796d3b)
-- 这里给出QQ邮箱示例，[QQ邮箱开通IMAP步骤](https://i.mail.qq.com/app/app_register_help/imap_163.html)
+| 用法 | 适合 | 入口 |
+| --- | --- | --- |
+| Agent Skill | 在 Claude 等 personal agent 里上传账单，一句话导入 | `skills/bill2notion/` |
+| 命令行 `b2n` | 本地手动导入、调试 | `b2n parse` / `b2n push` / `b2n import` |
+| 邮箱自动化 | 定时从邮箱拉取账单并导入（原来的 `main.py` 流程） | `b2n fetch-email --import` / `python main.py` |
 
-- 导出账单，发送至邮箱
-<div align="center">
-  <img src="./image/bill_get/wechatpay_bill.png" alt="wechatpay_bill" style="width:100%; height:auto;"/>
-  <img src="./image/bill_get/alipay_bill.png" alt ="aliapy_bill" style="width:100%; height:auto;"/>
-</div>
+三种用法共用同一个核心库 `src/bill2notion/`。
 
-- 拷贝示例数据库，建议`duplicate`此[账单导入Notion模板](https://tsinglin.notion.site/Notion-Dashboard-2aa99f72bada807082e7ee900eae92d6)，熟悉之后可自行修改
+## 安装
 
-- 内部集成认证流程设置
+需要 Python ≥ 3.10。
+
+```bash
+git clone https://github.com/tsinglinrain/WeChatPay_to_Notion.git
+cd WeChatPay_to_Notion
+
+# 推荐：uv
+uv sync                    # 创建虚拟环境并安装依赖
+uv run b2n --version
+
+# 或者：pip
+pip install -e ".[notion]"
+b2n --version
+```
+
+只想用原来的 `python main.py` 也可以：`pip install -r requirements.txt` 后直接运行。
+
+## 准备 Notion
+
+- 创建内部集成（Internal Integration），拿到 token，写进 `.env` 的 `NOTION_TOKEN`（复制 `.env.template` 为 `.env`）。
   
   <details>
-    <summary>Notion Integration</summary>
+    <summary>Notion Integration 图示</summary>
 
     可以参考官方文档[Internal integration auth flow set-up](https://developers.notion.com/docs/authorization)
 
@@ -84,153 +103,109 @@
     <img src="./image/Notion_Integration/Notion_Integration_step8.png" alt="Notion_Integration_step8" style="width:80%; height:auto;"/>
   </details>
 
-- 配置环境
-  - python版本 >= 3.8(粗略的, 未测试过更低版本)
-  - IDE, 如VSCode, PyCharm等
-  - Docker(可选, 如果使用Docker部署, **暂时没上线**)
+- 在 Notion 里打开一个页面，用右上角 `···` → **Connections** 把这个集成连接到页面上。
 
-- 下载本项目
+- 建库（二选一）：
 
-  注意本项目没有release， 需要自行下载所有代码。
-  
-  ```python
-  git clone https://github.com/tsinglinrain/WeChatPay_to_Notion.git
+  ```bash
+  # 新用户：在这个页面下自动建“Bill2Notion · 账单”和“Bill2Notion · 商户规则”
+  b2n init --parent <页面链接>
+
+  # 老用户：纳管原来的账单库（只新增字段、不删除，并为历史行回填 Import Key）
+  b2n init --adopt <原账单库链接>
   ```
 
-  或者
+  数据库 id 会保存在 `~/.config/bill2notion/config.toml`，之后不用再填 `NOTION_DATA_SOURCE_ID`。
+  也可以继续 `duplicate` 原来的[账单导入Notion模板](https://tsinglin.notion.site/Notion-Dashboard-2aa99f72bada807082e7ee900eae92d6)，再用 `--adopt` 纳管它。
 
-  下载本项目代码，右上角点击绿色的"code"按钮，选择"Download ZIP"下载压缩包，然后解压。
+- 运行 `b2n doctor` 检查依赖、连接和数据库。
 
-- 安装所需库
+## 命令行用法
 
-  进入文件夹，注意如果是压缩包一定是解压过的。
-  ```python
-  pip install -r requirements.txt
-  ```
+```bash
+b2n parse 账单.zip --password 123456      # 解析、清洗、分类、去重，结果写到 out/
+b2n push out/                             # 写入 Notion；中途失败重跑同一命令即可续传
+b2n summary out/                          # 按分类、按标记汇总
 
-- **环境变量配置**: 使用环境变量配置
+b2n import 账单.zip --password 123456     # 一步完成 parse + push（定时任务用）
+b2n rollback --batch "2026-12-06T09:30 wechatpay"   # 撤销整批导入
+```
 
-  本项目现在支持环境变量配置，更适合Docker部署：
-  
-  1. 复制环境变量模板文件
-  
-      windows下复制粘贴`.env.template`，把文件名改成`.env`
-      
-      或者Linux下
-      ```bash
-      cp .env.template .env
-      ```
+所有命令都向标准输出打印一个 JSON 对象（加 `--human` 显示为易读格式），出错时返回非 0 退出码和 `{"error": {"code", "message", "hint"}}`。
 
-  2. 编辑 `.env` 文件，填入您的配置信息
-      ```bash
-      
-      EMAIL_USERNAME=your_email@example.com
-      EMAIL_PASSWORD=your_email_password
-      EMAIL_IMAP_URL=imap.example.com
-      NOTION_DATABASE_ID=your_notion_database_id
-      NOTION_TOKEN=your_notion_token
-      ```
+| 命令 | 作用 |
+| --- | --- |
+| `b2n doctor` | 检查依赖，判断直连或 MCP 模式，查找已有数据库 |
+| `b2n init --parent <页面>` / `--adopt <数据库>` | 建库或纳管旧库 |
+| `b2n schema --ddl` | 输出建库 DDL（MCP 模式） |
+| `b2n queries <文件>` | MCP 模式：生成去重和读规则所需的查询 |
+| `b2n parse <文件>` | 解析账单，输出摘要和未知商户 |
+| `b2n apply --classifications <文件>` | 校验并合并 AI 给出的分类 |
+| `b2n classify` | 用配置的模型给未知商户分类（可选） |
+| `b2n push <目录>` | 直连模式写入 |
+| `b2n summary <目录>` | 汇总，供向用户汇报 |
+| `b2n rollback --batch <id>` | 整批回滚 |
+| `b2n import <文件>` | parse + （可选）classify + push |
+| `b2n fetch-email` | 从邮箱下载账单，`--import` 接着导入 |
 
+### 分类
 
-  3. `data_source_id` 获取
+- 预置分类在 [`rules/categories.yaml`](src/bill2notion/rules/categories.yaml)。建库后以 Notion 里“Category”的选项为准，你可以在 Notion 里增删改；也可以在建库时用 `--categories` 传入自己的分类。
+- 在“Bill2Notion · 商户规则”里加一行（Pattern、Match、Field、Category，Source 选“用户”），以后同样的商户就按你的规则分类，优先级最高。
+- 命令行没有 agent 时，可以接一个兼容 OpenAI 接口的模型（也可以是本地 Ollama）给未知商户分类，在 `.env` 里设置 `B2N_LLM_BASE_URL`、`B2N_LLM_MODEL`、`B2N_LLM_API_KEY`。发给模型的只有交易对方和去掉单号的商品名，不含金额、单号、账号，个人转账不会发送。不配置时未知商户标记为 `needs_review`。
 
-      请注意，Notion在2025年9月3日发布了新版本的Notion API, 新增data source的理念。简单来说, 现在database数据库的概念是能够包含多个数据源data source的容器, data source不能单独存在，必须依赖database这个容器来展现。
-      所以我们现在需要对数据源data source进行内容的填充。
-      具体获取方式请先参看官方[链接](https://developers.notion.com/docs/working-with-databases#adding-pages-to-a-data-source)。
-    
-      <details>
-      <summary>示意图如下</summary>
-      <img src="./image/data_source_get/data_source_get1.png" alt="Notion_Integration_step8" style="width:100%; height:auto;"/>
+## 在 AI agent 里使用（Agent Skill）
 
-      <img src="./image/data_source_get/data_source_get2.png" alt="Notion_Integration_step8" style="width:100%; height:auto;"/>
+`skills/bill2notion/` 是一个 Agent Skill：agent 读 `SKILL.md`，用 `scripts/b2n.py` 完成所有解析和写入，自己只负责给未知商户分类、向你汇报。agent 不会直接读取账单内容。
 
-- 账单发送到邮箱后，会有消息告知密码。请复制此密码，**自己邮箱发送密码给自己**，**格式必须如下**：（110110只是示例，图片中的也只是示例，输入自己的**微信支付**那个服务号发过来的和支付宝**服务消息**发过来解压密码）
-  ```text
-  wechatpay解压密码110110
-  alipay解压密码110110
-  ```
-  <details>
-  <summary>格式具体示例</summary>
+- **Claude Code**：把 `skills/bill2notion` 复制到 `~/.claude/skills/`（或项目的 `.claude/skills/`）。
+- **Claude.ai 等需要上传的客户端**：运行 `uv run python skills/build_skill.py`，把生成的 `dist/bill2notion-skill.zip` 作为自定义 Skill 上传。这个压缩包自带核心库，沙箱里不用联网安装。
+
+写入 Notion 有两种模式，`b2n doctor` 会自动判断：
+
+- **直连**：有 `NOTION_TOKEN` 且能访问 api.notion.com 时，由脚本直接写入。
+- **MCP**：没有 token 或沙箱不能联网时，脚本生成现成的 `notion-create-pages` 调用参数（每批最多 100 行），由 agent 通过官方 Notion MCP 写入。
+
+## 邮箱自动化
+
+原来的流程仍然可用：在微信/支付宝里申请导出账单到邮箱，然后把解压密码用**自己的邮箱发给自己**，标题必须是：
+
+```text
+wechatpay解压密码123456
+alipay解压密码123456
+```
+
+<details>
+<summary>导出账单与密码邮件示例</summary>
+<div align="center">
+  <img src="./image/bill_get/wechatpay_bill.png" alt="wechatpay_bill" style="width:100%; height:auto;"/>
+  <img src="./image/bill_get/alipay_bill.png" alt ="aliapy_bill" style="width:100%; height:auto;"/>
   <img src="./image/alipay_password.jpg" alt="alipay_password" style="width:40%; height:auto;"/>
+</div>
+</details>
 
-  即自己发给自己且标题必须形为`alipay解压密码123456`或者`wechatpay解压密码123456`，原因是代码规定如此，改了必报错。
-  ```python
-  def get_passwd(self):
-    # 检查邮件发件邮箱是否是自己的邮箱
-    flag = False
-    if self.from_addr == self.username:
-        print("Subject,from get_passwd:", self.subject)
-        if self.payment_platform == "alipay":
-            if re.match("^alipay解压密码[0-9]{6}$", self.subject):
-                print("Subject:", self.subject)
-                self.paswd = self.subject[-6:]
-                print("Password:", self.paswd)
-                flag = True
-        elif self.payment_platform == "wechatpay":
-            if re.match("^wechatpay解压密码[0-9]{6}$", self.subject):
-                print("Subject:", self.subject)
-                self.paswd = self.subject[-6:]
-                print("Password:", self.paswd)
-                flag = True
-    return flag
-  ```
-  </details>
+在 `.env` 中配置 `EMAIL_USERNAME`、`EMAIL_PASSWORD`（IMAP 授权码）、`EMAIL_IMAP_URL`（邮箱需开通 IMAP，例如 [163 邮箱](https://help.mail.163.com/faqDetail.do?code=d7a5dc8471cd0c0e8b4b8f4f8e49998b374173cfe9171305fa1ce630d7f67ac2a5feb28b66796d3b)、[QQ 邮箱](https://i.mail.qq.com/app/app_register_help/imap_163.html)），然后：
 
-## 运行
+```bash
+python main.py                                 # 按提示输入 0 微信 / 1 支付宝 / 2 全部
+b2n fetch-email --platform wechatpay --import   # 同样的事，适合定时任务
+```
 
-### 本地Python运行
+## 开发
 
-- 运行`main.py`
+```bash
+uv sync
+uv run pytest          # 全部离线，Notion 用 fake 实现
+uv run ruff check .
+```
 
-  ```bash
-  python main.py
-  ```
-
-  然后根据提示选择，输入`0`表示导入微信支付账单，输入`1`表示导入支付宝账单。输入2代表全部。暂时不支持异步，后续会支持的。
-
-
-### Docker运行(暂时没有上线)
-
-- **使用 docker compose（推荐）**
-
-  ```bash
-  # 1. 确保已配置 .env 文件
-  cp .env.template .env
-  # 编辑 .env 文件填入配置信息
-  
-  # 2. 构建并运行
-  docker compose up --build
-  ```
-
-- **直接使用 Docker**
-
-  ```bash
-  # 构建镜像
-  docker build -t wechatpay-to-notion .
-  
-  # 运行容器
-  docker run --rm \
-    -e EMAIL_USERNAME="your_email@example.com" \
-    -e EMAIL_PASSWORD="your_email_password" \
-    -e EMAIL_IMAP_URL="imap.example.com" \
-    -e NOTION_DATA_SOURCE_ID="your_notion_data_source_id" \
-    -e NOTION_TOKEN="your_notion_token" \
-    -v $(pwd)/attachment:/app/attachment \
-    -v $(pwd)/bill_csv_raw:/app/bill_csv_raw \
-    wechatpay-to-notion
-  ```
-
-## 自定义
-
-pass
+改造方案与设计取舍见代码注释；解析结果的 JSON Schema 在 [`schema/transaction.schema.json`](schema/transaction.schema.json)。
 
 ## 下一步计划
 
-- `Linux`环境下自动化
-
-- 导入成功后邮件返回提醒
-
-- 可以设置每月自动导出提醒
+- `b2n learn`：从你在 Notion 里手动改过的分类中学习规则
+- GitHub Actions 定时导入模板
+- 本地 stdio MCP server（`b2n mcp`）
 
 ## Star History
 
