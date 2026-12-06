@@ -1,2 +1,4 @@
 tests/fixtures/** -text
 *.xlsx binary
+skills/** text eol=lf
+skills/**/*.zip binary

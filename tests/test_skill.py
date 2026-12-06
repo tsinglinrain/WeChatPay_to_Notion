@@ -20,7 +20,7 @@ def load_builder():
 
 def test_skill_md_frontmatter():
     text = (ROOT / "skills" / "bill2notion" / "SKILL.md").read_text(encoding="utf-8")
-    front = re.match(r"---\n(.*?)\n---\n", text, re.S).group(1)
+    front = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.S).group(1)
     assert "name: bill2notion" in front
     description = re.search(r"description: (.*)", front).group(1)
     assert 0 < len(description) <= 1024

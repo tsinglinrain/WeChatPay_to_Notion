@@ -501,9 +501,37 @@ def cmd_rollback(args: argparse.Namespace) -> dict:
     return DirectWriter(bills).rollback(args.batch, dry_run=args.dry_run)
 
 
-def cmd_import(args: argparse.Namespace) -> tuple[dict, int]:
-    """parse + push in one go (direct mode): for cron jobs and main.py."""
+def cmd_classify(args: argparse.Namespace) -> dict:
+    """Classify unknown merchants with the configured model, then apply."""
+    from bill2notion.llm import LLMConfig, classify_merchants
+    from bill2notion.workspace import load_result, write_json
+
+    llm = LLMConfig.from_env()
+    if llm is None:
+        raise B2NError(
+            "no_llm",
+            "未配置模型",
+            "设置 B2N_LLM_BASE_URL 和 B2N_LLM_MODEL（可指向本地 Ollama：http://localhost:11434/v1）",
+            exit_code=2,
+        )
     out_dir = _out_dir(args)
+    result, meta = load_result(out_dir, base=True)
+    categories = _categories_from_meta(meta, _config(args))
+    answers = classify_merchants(result.unknown_merchants, categories, llm)
+    path = out_dir / "classifications.json"
+    write_json(path, answers)
+    applied = cmd_apply(
+        argparse.Namespace(config=args.config, classifications=str(path), out=str(out_dir))
+    )
+    return {"model": llm.model, "merchants": len(result.unknown_merchants), **applied}
+
+
+def cmd_import(args: argparse.Namespace) -> tuple[dict, int]:
+    """parse (+ model classification if configured) + push: for cron jobs and main.py."""
+    from bill2notion.llm import LLMConfig
+
+    out_dir = _out_dir(args)
+    use_model = LLMConfig.from_env() is not None and not args.no_model
     parse_args = argparse.Namespace(
         config=args.config,
         mode="direct",
@@ -514,11 +542,14 @@ def cmd_import(args: argparse.Namespace) -> tuple[dict, int]:
         categories=args.categories,
         data_source_id=args.data_source_id,
         rules_data_source_id=None,
-        no_model=True,
+        no_model=not use_model,
         mcp_multi_select="list",
         out=str(out_dir),
     )
     parsed = cmd_parse(parse_args)
+    classified = None
+    if use_model and parsed["unknown_merchants"]:
+        classified = cmd_classify(argparse.Namespace(config=args.config, out=str(out_dir)))
     pushed, code = cmd_push(
         argparse.Namespace(
             config=args.config,
@@ -528,12 +559,15 @@ def cmd_import(args: argparse.Namespace) -> tuple[dict, int]:
             concurrency=3,
         )
     )
-    return {
+    output = {
         "source": parsed["source"],
-        "stats": parsed["stats"],
+        "stats": classified["stats"] if classified else parsed["stats"],
         "warnings": parsed["warnings"],
         **pushed,
-    }, code
+    }
+    if classified:
+        output["classify"] = {"model": classified["model"], **classified["apply"]}
+    return output, code
 
 
 def cmd_fetch_email(args: argparse.Namespace) -> tuple[dict, int]:
@@ -571,6 +605,7 @@ def cmd_fetch_email(args: argparse.Namespace) -> tuple[dict, int]:
                         categories=None,
                         data_source_id=None,
                         batch=None,
+                        no_model=False,
                         out=str(Path(args.out) / bill.platform),
                     )
                 )
@@ -694,8 +729,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--categories", help="分类：逗号分隔或 YAML 文件")
     p.add_argument("--data-source-id", help="账单库 data source id")
     p.add_argument("--batch", help="Import Batch 标识")
+    p.add_argument("--no-model", action="store_true", help="即使配置了模型也不调用")
     p.add_argument("--out", default="out", help="输出目录（默认 out）")
     p.set_defaults(func=cmd_import)
+
+    p = sub.add_parser(
+        "classify", parents=[common], help="用配置的模型（兼容 OpenAI 接口）给未知商户分类并 apply"
+    )
+    p.add_argument("--out", default="out", help="parse 的输出目录")
+    p.set_defaults(func=cmd_classify)
 
     p = sub.add_parser(
         "fetch-email", parents=[common], help="（可选）从邮箱下载账单压缩包，可接着导入"
