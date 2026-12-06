@@ -12,12 +12,12 @@ from __future__ import annotations
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from bill2notion.models import Transaction, make_key
+from bill2notion.models import Flag, Transaction, make_key
 from bill2notion.notion.client import NotionClient, NotionError, page_values
 from bill2notion.notion.properties import build_page_properties
 from bill2notion.notion.schema import FieldMap, bill_fields, field_by_logical
@@ -93,7 +93,11 @@ class BillsDataSource:
     # ------------------------------------------------------------------
     def existing_rows(self, period: tuple[str, str] | None) -> dict[str, ExistingRow]:
         """Rows already in the ledger for the bill period (±1 day), keyed by Import Key."""
-        wanted = [lg for lg in ("key", "platform", "transaction_id", "status") if self.has(lg)]
+        wanted = [
+            lg
+            for lg in ("key", "platform", "transaction_id", "status", "flags", "category")
+            if self.has(lg)
+        ]
         ids = [pid for pid in (self.property_id(lg) for lg in wanted) if pid]
         query_filter = None
         if period and self.has("occurred_at"):
@@ -117,7 +121,15 @@ class BillsDataSource:
                     continue
                 key = make_key(platform, txid)
             status = values.get(self.name("status")) if self.has("status") else None
-            rows[key] = ExistingRow(key=key, page_id=page.get("id"), status=status)
+            flags = values.get(self.name("flags")) if self.has("flags") else None
+            category = values.get(self.name("category")) if self.has("category") else None
+            rows[key] = ExistingRow(
+                key=key,
+                page_id=page.get("id"),
+                status=status,
+                flags=list(flags) if isinstance(flags, list) else None,
+                category=category,
+            )
         return rows
 
 
@@ -135,6 +147,22 @@ class DirectWriter:
             only=only,
         )
 
+    def _update_properties(self, tx: Transaction, row: ExistingRow) -> dict:
+        """Status, Flags and Linked for a row whose status changed.
+
+        What the user did in Notion wins: a category they set is never touched,
+        and a needs_review flag they removed is not put back. A row that is
+        still uncategorised gets the category the rules give now.
+        """
+        fields = set(UPDATE_FIELDS)
+        flags = list(tx.flags)
+        review = Flag.NEEDS_REVIEW.value
+        if review in flags and row.flags is not None and review not in row.flags:
+            flags.remove(review)
+        if tx.category and not row.category and self.bills.has("category"):
+            fields.add("category")
+        return self._properties(replace(tx, flags=flags), None, fields)
+
     def write(
         self,
         transactions: list[Transaction],
@@ -149,7 +177,7 @@ class DirectWriter:
         existing = self.bills.existing_rows(period)
         updates = dict(updates or {})
         creates: list[Transaction] = []
-        to_update: list[tuple[Transaction, str]] = []
+        to_update: list[tuple[Transaction, ExistingRow, str]] = []
         for tx in transactions:
             row = existing.get(tx.key)
             if row is None:
@@ -157,7 +185,7 @@ class DirectWriter:
             elif tx.key in updates or (
                 row.status is not None and row.status != tx.status and row.page_id
             ):
-                to_update.append((tx, updates.get(tx.key) or row.page_id))
+                to_update.append((tx, row, updates.get(tx.key) or row.page_id))
             else:
                 report.skipped_existing += 1
 
@@ -168,12 +196,12 @@ class DirectWriter:
             except NotionError as err:
                 return tx, "create", err
 
-        def update(item: tuple[Transaction, str]) -> tuple[Transaction, str, NotionError | None]:
-            tx, page_id = item
+        def update(
+            item: tuple[Transaction, ExistingRow, str],
+        ) -> tuple[Transaction, str, NotionError | None]:
+            tx, row, page_id = item
             try:
-                self.bills.client.update_page(
-                    page_id, properties=self._properties(tx, None, UPDATE_FIELDS)
-                )
+                self.bills.client.update_page(page_id, properties=self._update_properties(tx, row))
                 return tx, "update", None
             except NotionError as err:
                 return tx, "update", err

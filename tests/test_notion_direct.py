@@ -181,3 +181,66 @@ def test_rollback_trashes_only_that_batch(fake, writer, bills_ds_id, transaction
     result = writer.rollback("B1")
     assert result["trashed"] == 3
     assert len(fake.rows(bills_ds_id)) == len(transactions) - 3
+
+
+def _row(fake, bills_ds_id):
+    (row,) = [page_values(p) for p in fake.rows(bills_ds_id)]
+    return row
+
+
+def _set(client, fake, bills_ds_id, properties):
+    (page,) = fake.rows(bills_ds_id)
+    client.update_page(page["id"], properties=properties)
+
+
+def _tx(status, flags=(), category=None):
+    return Transaction(
+        "alipay",
+        "10",
+        "2026-11-12T10:00:00+08:00",
+        "expense",
+        Decimal("30"),
+        title="某某小店",
+        counterparty="某某小店",
+        status=status,
+        flags=list(flags),
+        category=category,
+    )
+
+
+def test_status_update_keeps_user_category_and_cleared_review(fake, client, writer, bills_ds_id):
+    writer.write([_tx("等待确认收货", ["pending", "needs_review"])], batch="B1", period=PERIOD)
+    # The user sets a category and removes needs_review in Notion.
+    _set(
+        client,
+        fake,
+        bills_ds_id,
+        {
+            "Category": {"select": {"name": "购物"}},
+            "Flags": {"multi_select": [{"name": "pending"}]},
+        },
+    )
+    # A later import still cannot classify the merchant, and the status changed.
+    report = writer.write([_tx("交易成功", ["needs_review"])], batch="B2", period=PERIOD)
+    assert report.updated == 1
+    row = _row(fake, bills_ds_id)
+    assert row["Status"] == "交易成功"
+    assert row["Flags"] == [] and row["Category"] == "购物"
+
+
+def test_status_update_keeps_review_the_user_left(fake, writer, bills_ds_id):
+    writer.write([_tx("等待确认收货", ["pending", "needs_review"])], batch="B1", period=PERIOD)
+    writer.write([_tx("交易成功", ["needs_review"])], batch="B2", period=PERIOD)
+    assert _row(fake, bills_ds_id)["Flags"] == ["needs_review"]
+
+
+def test_status_update_fills_category_of_unclassified_row(fake, client, writer, bills_ds_id):
+    writer.write([_tx("等待确认收货", ["pending", "needs_review"])], batch="B1", period=PERIOD)
+    # Meanwhile the user added a rule: the next import classifies the row.
+    writer.write([_tx("交易成功", category="购物")], batch="B2", period=PERIOD)
+    row = _row(fake, bills_ds_id)
+    assert row["Category"] == "购物" and row["Flags"] == []
+    # ...but a category the user chose is never overwritten.
+    _set(client, fake, bills_ds_id, {"Category": {"select": {"name": "日用"}}})
+    writer.write([_tx("已退款", category="购物")], batch="B3", period=PERIOD)
+    assert _row(fake, bills_ds_id)["Category"] == "日用"

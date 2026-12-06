@@ -33,6 +33,10 @@ class ExistingRow:
     key: str
     page_id: str | None = None
     status: str | None = None
+    # Read in direct mode only (None: unknown), to update a row without undoing
+    # what the user changed in Notion.
+    flags: list[str] | None = None
+    category: str | None = None
 
 
 @dataclass
