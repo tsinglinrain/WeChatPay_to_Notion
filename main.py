@@ -16,8 +16,7 @@ from pathlib import Path
 try:
     from bill2notion.cli import main as b2n
 except ImportError:  # running from a plain checkout without `pip install -e .`
-    # Appended (not prepended) so installed packages such as the real
-    # notion_client SDK always win over same-named legacy folders in src/.
+    # Appended (not prepended) so an installed bill2notion always wins.
     sys.path.append(str(Path(__file__).resolve().parent / "src"))
     from bill2notion.cli import main as b2n
 

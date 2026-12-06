@@ -47,8 +47,7 @@ def pip_install(*specs: str) -> bool:
 
 
 def add_local_library() -> None:
-    # Appended, not prepended: the old repo layout has a src/notion_client
-    # package that must not shadow the real notion-client SDK.
+    # Appended, not prepended: nothing found here may shadow installed packages.
     for candidate in (HERE.parent / "lib", HERE.parents[2] / "src"):
         if (candidate / "bill2notion" / "__init__.py").is_file():
             sys.path.append(str(candidate))
