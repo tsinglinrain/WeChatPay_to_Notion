@@ -14,10 +14,11 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from bill2notion.models import Flag, Transaction, make_key
+from bill2notion.models import DIRECTION_LABELS, Flag, Transaction, make_key
 from bill2notion.notion.client import NotionClient, NotionError, page_values
 from bill2notion.notion.properties import build_page_properties
 from bill2notion.notion.schema import FieldMap, bill_fields, field_by_logical
@@ -131,6 +132,60 @@ class BillsDataSource:
                 category=category,
             )
         return rows
+
+    def recent_transactions(self, since: date) -> list[Transaction]:
+        """Ledger rows dated ``since`` or later, as they are in Notion now (for learn)."""
+        wanted = (
+            "title",
+            "direction",
+            "category",
+            "occurred_at",
+            "platform",
+            "counterparty",
+            "merchant",
+            "flags",
+            "platform_category",
+            "transaction_id",
+            "key",
+            "amount",
+        )
+        ids = [pid for pid in (self.property_id(lg) for lg in wanted if self.has(lg)) if pid]
+        query_filter = None
+        if self.has("occurred_at"):
+            query_filter = {
+                "property": self.name("occurred_at"),
+                "date": {"on_or_after": since.isoformat()},
+            }
+        directions = {label: code for code, label in DIRECTION_LABELS.items()}
+        result: list[Transaction] = []
+        for page in self.client.query(self.id, filter=query_filter, filter_properties=ids or None):
+            values = page_values(page)
+
+            def get(logical: str, values: dict = values) -> Any:
+                return values.get(self.name(logical)) if self.has(logical) else None
+
+            platform = platform_from_label(get("platform") or "") or ""
+            try:
+                amount = Decimal(str(get("amount") or 0))
+            except InvalidOperation:
+                amount = Decimal("0")
+            flags = get("flags")
+            result.append(
+                Transaction(
+                    platform=platform,
+                    transaction_id=get("transaction_id") or get("key") or page.get("id") or "",
+                    occurred_at=get("occurred_at") or "",
+                    direction=directions.get(get("direction") or "", "expense"),
+                    amount=amount,
+                    title=get("title") or "",
+                    counterparty=(get("counterparty") or "").strip(),
+                    merchant=get("merchant") or None,
+                    category=get("category") or None,
+                    platform_category=get("platform_category") or "",
+                    flags=list(flags) if isinstance(flags, list) else [],
+                )
+            )
+        return result
 
 
 class DirectWriter:

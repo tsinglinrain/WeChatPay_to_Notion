@@ -104,6 +104,7 @@ b2n summary out/                         # totals by category and by flag
 
 b2n import bill.zip --password 123456    # parse + push in one step (for scheduled jobs)
 b2n rollback --batch "2026-12-06T09:30 wechatpay"
+b2n learn                                # turn categories you fixed in Notion into rules (lists first; --apply writes)
 ```
 
 Every command prints one JSON object (`--human` for a readable view). Errors exit non-zero with `{"error": {"code", "message", "hint"}}`.
@@ -120,6 +121,7 @@ Every command prints one JSON object (`--human` for a readable view). Errors exi
 | `b2n push <dir>` | write in direct mode |
 | `b2n summary <dir>` | summary for reporting |
 | `b2n rollback --batch <id>` | undo one import |
+| `b2n learn [--days 90] [--apply]` | learn merchant rules from categories you fixed in Notion (direct mode) |
 | `b2n import <file>` | parse + (optional) classify + push |
 | `b2n fetch-email` | download bills from your mailbox; `--import` imports them |
 
@@ -127,6 +129,8 @@ Every command prints one JSON object (`--human` for a readable view). Errors exi
 
 - The preset categories are in [`rules/categories.yaml`](../src/bill2notion/rules/categories.yaml). After the databases exist, the options of the ledger's "Category" property are the source of truth: edit them in Notion, or pass `--categories` to `b2n init`.
 - Add a row to "Bill2Notion · 商户规则" (Pattern, Match, Field, Category, Source = 用户) and that merchant always gets your category.
+- Or fix categories directly in the ledger and run `b2n learn`. It scans the last 90 days (`--days`). When most rows of one counterparty carry a category the rules do not give, it lists a rule to create or update. Run `b2n learn --apply` to save the list as user rules, or `--only <counterparty>` to save some of them. Personal transfers, refunds and internal moves are left out.
+- Categories you set and `needs_review` flags you removed in Notion are kept: when a trade's status changes later (a refund, say), only status, flags and the refund link are updated.
 - Without an agent, the CLI can use any OpenAI-compatible model, including a local Ollama: set `B2N_LLM_BASE_URL`, `B2N_LLM_MODEL` and `B2N_LLM_API_KEY` in `.env`. Only the counterparty and product names with order numbers masked are sent. Amounts, ids, accounts and personal transfers are never sent. Without a model, unknown merchants are flagged `needs_review`.
 
 ## Agent Skill

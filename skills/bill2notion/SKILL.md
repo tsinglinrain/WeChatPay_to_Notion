@@ -80,6 +80,11 @@ Rules:
 - Personal transfers (`p2p_transfer`) are never shown to you for
   classification. That is intended.
 - Re-importing the same bill is safe: rows are deduplicated by `Import Key`.
+- If the user says they fixed categories in Notion and wants future imports to
+  follow them, run `b2n learn` (direct mode only). Show its `proposals` as a
+  short list (counterparty → category) and ask which to keep. Then run
+  `b2n learn --apply`, adding `--only <counterparty>` once per kept item if
+  the user did not keep them all.
 - Errors with code `password_required` or `bad_password`: ask the user for the
   (correct) password. `unknown_platform`: the file is not an official 微信/支付宝
   export.

@@ -104,3 +104,27 @@ def push_rules(
         except NotionError as err:
             failed.append({"pattern": rule.pattern, **err.to_dict()})
     return {"created": created, "hits_updated": updated, "failed": failed}
+
+
+def apply_learned(client: NotionClient, data_source_id: str, proposals: list) -> dict[str, Any]:
+    """Write the rules ``b2n learn`` proposed (``learn.Proposal``) as user rules."""
+    created, updated, failed = 0, 0, []
+    for proposal in proposals:
+        rule = proposal.rule()
+        try:
+            if proposal.action == "update" and proposal.page_id:
+                props = {
+                    "Category": {"select": {"name": rule.category}},
+                    "Source": {"select": {"name": SOURCE_LABELS["user"]}},
+                    "Enabled": {"checkbox": True},
+                }
+                if rule.merchant:
+                    props["Merchant"] = {"rich_text": [{"text": {"content": rule.merchant}}]}
+                client.update_page(proposal.page_id, properties=props)
+                updated += 1
+            else:
+                client.create_page(data_source_id, rule_properties(rule))
+                created += 1
+        except NotionError as err:
+            failed.append({"counterparty": proposal.counterparty, **err.to_dict()})
+    return {"created": created, "updated": updated, "failed": failed}

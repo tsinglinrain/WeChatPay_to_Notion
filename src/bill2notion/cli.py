@@ -501,6 +501,51 @@ def cmd_rollback(args: argparse.Namespace) -> dict:
     return DirectWriter(bills).rollback(args.batch, dry_run=args.dry_run)
 
 
+def cmd_learn(args: argparse.Namespace) -> dict:
+    """Propose (and with --apply, save) user rules from categories fixed in Notion."""
+    from datetime import timedelta
+
+    from bill2notion.notion.connect import base_categories, categories_from_options, connect
+    from bill2notion.notion.rules_db import apply_learned, read_rules
+    from bill2notion.pipeline.learn import propose
+
+    if args.days < 1 or args.min_rows < 1:
+        raise B2NError("bad_argument", "--days 和 --min-rows 至少为 1", exit_code=2)
+    config = _config(args)
+    client = connect()
+    bills, rules_ds_id = _bills(client, config, args.data_source_id)
+    if not rules_ds_id:
+        raise B2NError(
+            "no_rules_database",
+            "没有找到商户规则库",
+            "运行 b2n init --parent <Notion 页面链接> 建库，或在配置中填写 rules_data_source_id",
+            exit_code=2,
+        )
+    categories = categories_from_options(
+        base_categories(config), bills.select_options("category"), config
+    )
+    since = datetime.now(CHINA_TZ).date() - timedelta(days=args.days)
+    report = propose(
+        bills.recent_transactions(since),
+        read_rules(client, rules_ds_id),
+        categories,
+        min_rows=args.min_rows,
+    )
+    proposals = report.proposals
+    if args.only:
+        wanted = set(args.only)
+        proposals = [p for p in proposals if p.counterparty in wanted]
+        report.proposals = proposals
+    output: dict[str, Any] = {"since": since.isoformat(), **report.to_dict()}
+    if args.apply:
+        output["applied"] = apply_learned(client, rules_ds_id, proposals)
+    elif proposals:
+        output["next"] = [
+            "确认清单后运行 b2n learn --apply 写入规则库（只写其中几个：加 --only <交易对方>，可重复）"
+        ]
+    return output
+
+
 def cmd_classify(args: argparse.Namespace) -> dict:
     """Classify unknown merchants with the configured model, then apply."""
     from bill2notion.llm import LLMConfig, classify_merchants
@@ -712,6 +757,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--batch", help="Import Batch 标识（默认 “时间 平台”）")
     p.add_argument("--concurrency", type=int, default=3, help="并发写入数（默认 3）")
     p.set_defaults(func=cmd_push)
+
+    p = sub.add_parser(
+        "learn",
+        parents=[common],
+        help="从你在 Notion 里改过的分类学习商户规则（默认只列出，--apply 才写入）",
+    )
+    p.add_argument("--days", type=int, default=90, help="扫描最近多少天的账单行（默认 90）")
+    p.add_argument(
+        "--min-rows", type=int, default=1, help="同一交易对方至少几行一致才学习（默认 1）"
+    )
+    p.add_argument("--apply", action="store_true", help="把清单写入商户规则库（Source 为用户）")
+    p.add_argument("--only", action="append", help="只处理这个交易对方，可重复")
+    p.add_argument("--data-source-id", help="账单库 data source id")
+    p.set_defaults(func=cmd_learn)
 
     p = sub.add_parser(
         "rollback", parents=[common, mode], help="把某个 Import Batch 的行移入回收站"

@@ -75,6 +75,7 @@ b2n push out/                             # 寫入 Notion；中途失敗時重�
 b2n summary out/                          # 依分類、依標記彙總
 b2n import 帳單.zip --password 123456     # 一步完成 parse + push（定時任務用）
 b2n rollback --batch "2026-12-06T09:30 wechatpay"
+b2n learn                                 # 把你在 Notion 中改過的分類學成規則（先列清單，--apply 才寫入）
 ```
 
 所有指令都會向標準輸出列印一個 JSON 物件（加上 `--human` 顯示為易讀格式）；出錯時回傳非 0 結束碼與 `{"error": {"code", "message", "hint"}}`。完整指令表請見[簡體中文說明](../README.md#命令行用法)。
@@ -83,6 +84,8 @@ b2n rollback --batch "2026-12-06T09:30 wechatpay"
 
 - 預設分類在 [`rules/categories.yaml`](../src/bill2notion/rules/categories.yaml)。建庫後以 Notion 中「Category」的選項為準，可直接在 Notion 中增刪改。
 - 在「Bill2Notion · 商户规则」中新增一列（Pattern、Match、Field、Category，Source 選「用户」），之後相同商戶就依你的規則分類，優先順序最高。
+- 也可以直接在帳單庫中修改分類，再執行 `b2n learn`：它掃描最近 90 天（可用 `--days` 調整）的帳單列，同一個交易對方若多數列是你設定的分類、而規則給不出這個結果，就列出「新增／修改規則」清單；確認後以 `b2n learn --apply` 寫入規則庫（Source 為「用户」），只寫其中幾條可用 `--only <交易對方>`。個人轉帳、退款、內部流轉等列不參與學習。
+- 你在 Notion 中改過的分類與移除的 `needs_review` 會一直保留：之後交易狀態變化（例如退款）時只更新狀態、標記與關聯，不會覆蓋你的修改。
 - 沒有 agent 時，命令列可接入相容 OpenAI 介面的模型（也可以是本機 Ollama）：在 `.env` 中設定 `B2N_LLM_BASE_URL`、`B2N_LLM_MODEL`、`B2N_LLM_API_KEY`。傳給模型的只有交易對方與遮蔽單號後的商品名稱，不含金額、單號、帳號，也不會傳送個人轉帳。
 
 ## 在 AI agent 中使用（Agent Skill）

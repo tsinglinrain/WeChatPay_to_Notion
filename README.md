@@ -129,6 +129,7 @@ b2n summary out/                          # 按分类、按标记汇总
 
 b2n import 账单.zip --password 123456     # 一步完成 parse + push（定时任务用）
 b2n rollback --batch "2026-12-06T09:30 wechatpay"   # 撤销整批导入
+b2n learn                                 # 把你在 Notion 里改过的分类学成规则（先列清单，--apply 才写入）
 ```
 
 所有命令都向标准输出打印一个 JSON 对象（加 `--human` 显示为易读格式），出错时返回非 0 退出码和 `{"error": {"code", "message", "hint"}}`。
@@ -145,6 +146,7 @@ b2n rollback --batch "2026-12-06T09:30 wechatpay"   # 撤销整批导入
 | `b2n push <目录>` | 直连模式写入 |
 | `b2n summary <目录>` | 汇总，供向用户汇报 |
 | `b2n rollback --batch <id>` | 整批回滚 |
+| `b2n learn [--days 90] [--apply]` | 从你在 Notion 里改过的分类学习商户规则（直连模式） |
 | `b2n import <文件>` | parse + （可选）classify + push |
 | `b2n fetch-email` | 从邮箱下载账单，`--import` 接着导入 |
 
@@ -152,6 +154,8 @@ b2n rollback --batch "2026-12-06T09:30 wechatpay"   # 撤销整批导入
 
 - 预置分类在 [`rules/categories.yaml`](src/bill2notion/rules/categories.yaml)。建库后以 Notion 里“Category”的选项为准，你可以在 Notion 里增删改；也可以在建库时用 `--categories` 传入自己的分类。
 - 在“Bill2Notion · 商户规则”里加一行（Pattern、Match、Field、Category，Source 选“用户”），以后同样的商户就按你的规则分类，优先级最高。
+- 也可以直接在账单库里改分类，然后运行 `b2n learn`：它扫描最近 90 天（`--days` 可改）的账单行，对同一个交易对方，如果多数行是你设的分类而规则给不出这个结果，就列出“新建/修改规则”的清单；确认后 `b2n learn --apply` 写入规则库（Source 为“用户”），只写其中几条用 `--only <交易对方>`。个人转账、退款、内部流转等行不参与学习。
+- 你在 Notion 里改过的分类和去掉的 `needs_review` 会一直保留：之后交易状态变化（例如退款）时只更新状态、标记和关联，不会覆盖你的修改。
 - 命令行没有 agent 时，可以接一个兼容 OpenAI 接口的模型（也可以是本地 Ollama）给未知商户分类，在 `.env` 里设置 `B2N_LLM_BASE_URL`、`B2N_LLM_MODEL`、`B2N_LLM_API_KEY`。发给模型的只有交易对方和去掉单号的商品名，不含金额、单号、账号，个人转账不会发送。不配置时未知商户标记为 `needs_review`。
 
 ## 在 AI agent 里使用（Agent Skill）
