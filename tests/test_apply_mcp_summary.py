@@ -248,3 +248,51 @@ def test_mcp_flow_parse_apply_summary(capsys, tmp_path):
 
     code, out = run(capsys, "summary")
     assert code == 0 and out["rows"]["new"] == pages["count"]
+
+
+# ---- MCP queries -------------------------------------------------------------
+
+
+def test_date_windows_respect_limit():
+    from datetime import date
+
+    from bill2notion.sinks.mcp_queries import date_windows
+
+    days = [date(2026, 11, d) for d in range(1, 11) for _ in range(30)]  # 300 rows, 30/day
+    windows = date_windows(days, max_rows=80)
+    assert windows[0] == (date(2026, 11, 1), date(2026, 11, 2))
+    assert len(windows) == 5 and windows[-1][1] == date(2026, 11, 10)
+
+
+def test_queries_then_parse_with_multiple_existing_files(capsys, tmp_path):
+    bill = str(write_wechat_xlsx(tmp_path / "微信支付账单.xlsx"))
+    code, out = run(
+        capsys, "queries", bill, "--data-source-id", "ds-1", "--rules-data-source-id", "ds-r"
+    )
+    assert code == 0
+    (query,) = out["existing_queries"]
+    data = query["arguments"]["data"]
+    assert data["mode"] == "rows" and data["data_source_url"] == "collection://ds-1"
+    platform_filter, date_filter = data["filter"]["filters"]
+    assert platform_filter["value"]["value"] == "WeChatPay"
+    assert date_filter["value"]["value"]["start_date"] == "2026-11-04"  # one-day margin
+    assert out["rules_query"]["arguments"]["data"]["data_source_url"] == "collection://ds-r"
+
+    # the agent saves each response; responses are merged
+    (tmp_path / "existing_001.json").write_text(
+        json.dumps(
+            {"results": [{"Import Key": "wechatpay:42000000000000000002", "Status": "支付成功"}]}
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "existing_002.json").write_text(
+        json.dumps(["wechatpay:53110000000000000001"]), encoding="utf-8"
+    )
+    code, out = run(capsys, "parse", bill, "--mode", "mcp", "--existing", "existing_*.json")
+    assert code == 0 and out["stats"]["duplicate"] == 2
+
+
+def test_queries_requires_data_source(capsys, tmp_path):
+    bill = str(write_wechat_xlsx(tmp_path / "w.xlsx"))
+    code, out = run(capsys, "queries", bill)
+    assert code == 2 and out["error"]["code"] == "no_database"

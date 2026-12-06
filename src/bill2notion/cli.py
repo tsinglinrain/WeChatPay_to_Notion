@@ -153,8 +153,8 @@ def cmd_doctor(args: argparse.Namespace) -> dict:
     else:
         next_steps += [
             "用 Notion MCP 查找标题为“Bill2Notion · 账单”“Bill2Notion · 商户规则”的数据库；没有则运行 b2n schema --ddl 并用 notion-create-database 建库",
-            "用 Notion MCP 查询账单期内已有的 Import Key 保存为 existing_keys.json，规则库保存为 rules.json",
-            "b2n parse <账单文件> --password <解压密码> --existing existing_keys.json --rules rules.json --data-source-id <账单库 data source id> --out out/",
+            "b2n queries <账单文件> --password <解压密码> --data-source-id <账单库 id> --rules-data-source-id <规则库 id>：逐个执行输出的查询并按 save_as 保存结果",
+            "b2n parse <账单文件> --password <解压密码> --existing existing_*.json --rules rules.json --data-source-id <账单库 id> --rules-data-source-id <规则库 id> --out out/",
         ]
     report["next_steps"] = next_steps
     return report
@@ -389,6 +389,47 @@ def cmd_summary(args: argparse.Namespace) -> dict:
     return summarize(result, read_json(push_path) if push_path.exists() else None)
 
 
+def cmd_queries(args: argparse.Namespace) -> dict:
+    """MCP mode: the notion-query-data-sources calls needed before parse."""
+    from bill2notion.notion.connect import field_map
+    from bill2notion.pipeline.run import ParseOptions, parse_bill
+    from bill2notion.sinks.mcp_queries import existing_queries, rules_query
+    from bill2notion.workspace import write_json
+
+    config = _config(args)
+    password = args.password or os.environ.get("B2N_ZIP_PASSWORD") or None
+    bills_ds = args.data_source_id or config.bills_data_source_id
+    if not bills_ds:
+        raise B2NError(
+            "no_database",
+            "需要账单库的 data source id",
+            "用 Notion MCP 找到“Bill2Notion · 账单”，用 --data-source-id 传入（collection://… 也可以）",
+            exit_code=2,
+        )
+    result = parse_bill(args.file, ParseOptions(password=password, existing={}))
+    output: dict[str, Any] = {
+        "source": result.source.to_dict(),
+        "rows": len(result.transactions),
+        "existing_queries": existing_queries(
+            result.transactions, result.source.platform, bills_ds, field_map(config), args.max_rows
+        ),
+    }
+    rules_ds = args.rules_data_source_id or config.rules_data_source_id
+    if rules_ds:
+        output["rules_query"] = rules_query(rules_ds)
+    output["instructions"] = [
+        "逐个调用 notion-query-data-sources，arguments 原样传入，把每次的返回结果按 save_as 保存为 JSON 文件",
+        "如果某次正好返回 100 行，说明窗口内可能还有更多：用 --max-rows 40 重新运行 b2n queries",
+        "b2n parse <账单文件> --existing existing_*.json"
+        + (" --rules rules.json" if rules_ds else "")
+        + f" --data-source-id {bills_ds} --out out/",
+    ]
+    out_dir = _out_dir(args)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    write_json(out_dir / "queries.json", output)
+    return output
+
+
 def cmd_push(args: argparse.Namespace) -> tuple[dict, int]:
     from bill2notion.notion.connect import connect
     from bill2notion.sinks.notion_direct import DirectWriter, make_batch_id
@@ -590,7 +631,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("file", help="账单文件：.zip / .xlsx / .csv")
     p.add_argument("--password", help="zip 解压密码（也可用环境变量 B2N_ZIP_PASSWORD）")
-    p.add_argument("--existing", help="已有记录文件（MCP 模式由 agent 查询后保存）")
+    p.add_argument(
+        "--existing", nargs="+", help="已有记录文件，可多个或通配符（MCP 模式由 agent 查询后保存）"
+    )
     p.add_argument("--rules", help="商户规则文件（MCP 模式由 agent 从规则库导出）")
     p.add_argument("--categories", help="分类：逗号分隔或 YAML 文件（默认以数据库选项为准）")
     p.add_argument("--data-source-id", help="账单库 data source id")
@@ -606,6 +649,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--out", default="out", help="输出目录（默认 out）")
     p.set_defaults(func=cmd_parse)
+
+    p = sub.add_parser("queries", parents=[common], help="MCP 模式：生成去重和规则所需的查询")
+    p.add_argument("file", help="账单文件：.zip / .xlsx / .csv")
+    p.add_argument("--password", help="zip 解压密码（也可用环境变量 B2N_ZIP_PASSWORD）")
+    p.add_argument("--data-source-id", help="账单库 data source id")
+    p.add_argument("--rules-data-source-id", help="商户规则库 data source id")
+    p.add_argument(
+        "--max-rows", type=int, default=80, help="每个查询窗口最多包含的账单行数（默认 80）"
+    )
+    p.add_argument("--out", default="out", help="输出目录（默认 out）")
+    p.set_defaults(func=cmd_queries)
 
     p = sub.add_parser("apply", parents=[common], help="校验并合并模型给出的分类，生成待写入批次")
     p.add_argument("--classifications", required=True, help="classifications.json")

@@ -7,6 +7,7 @@ format is deliberately lenient (see :func:`parse_existing`).
 
 from __future__ import annotations
 
+import glob
 import json
 import re
 from dataclasses import dataclass, field
@@ -121,7 +122,13 @@ def parse_existing(data: Any) -> dict[str, ExistingRow]:
     return rows
 
 
-def load_existing(path: str | Path) -> dict[str, ExistingRow]:
+def load_existing(path: str | Path | list) -> dict[str, ExistingRow]:
+    """One file, or several (e.g. one per MCP query window) merged; globs expanded."""
+    if isinstance(path, (list, tuple)):
+        merged: dict[str, ExistingRow] = {}
+        for item in _expand(path):
+            merged.update(load_existing(item))
+        return merged
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
@@ -131,6 +138,22 @@ def load_existing(path: str | Path) -> dict[str, ExistingRow]:
     except json.JSONDecodeError as exc:
         raise B2NError("bad_existing_file", f"existing 文件不是合法 JSON：{exc.msg}") from exc
     return parse_existing(data)
+
+
+def _expand(paths) -> list[Path]:
+    files: list[Path] = []
+    for item in paths:
+        text = str(item)
+        if any(ch in text for ch in "*?["):
+            found = sorted(glob.glob(text))
+            if not found:
+                raise B2NError(
+                    "file_not_found", f"没有匹配 {Path(text).name} 的 existing 文件", exit_code=2
+                )
+            files.extend(Path(f) for f in found)
+        else:
+            files.append(Path(text))
+    return files
 
 
 def dedup(transactions: list[Transaction], existing: dict[str, ExistingRow]) -> DedupResult:
