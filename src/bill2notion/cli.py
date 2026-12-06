@@ -249,7 +249,8 @@ def cmd_parse(args: argparse.Namespace) -> dict:
     from bill2notion.pipeline.classify import RuleSet
     from bill2notion.pipeline.dedup import load_existing
     from bill2notion.pipeline.run import ParseOptions, parse_bill
-    from bill2notion.workspace import save_result
+    from bill2notion.sinks.notion_direct import make_batch_id
+    from bill2notion.workspace import NEW_RULES, save_base, save_result
 
     config = _config(args)
     out_dir = _out_dir(args)
@@ -294,7 +295,12 @@ def cmd_parse(args: argparse.Namespace) -> dict:
         "categories": categories.by_kind(),
         "parsed_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
     }
+    meta["import_batch"] = make_batch_id(result.source.platform)
+    meta["fields"] = dict(config.fields)
+    meta["mcp_multi_select"] = args.mcp_multi_select
+    (out_dir / NEW_RULES).unlink(missing_ok=True)
     files = save_result(out_dir, result, meta)
+    files["base"] = save_base(out_dir, result)
     files.update(_write_handoff(out_dir, result, meta))
     summary = result.to_dict(include_transactions=False)
     summary["mode"] = decision.mode
@@ -303,12 +309,10 @@ def cmd_parse(args: argparse.Namespace) -> dict:
     return summary
 
 
-def _write_handoff(out_dir: Path, result, meta: dict) -> dict[str, str]:
-    """MCP mode: (re)write pages_NNN.json for the agent. Defined in sinks.mcp_payload."""
-    try:
-        from bill2notion.sinks.mcp_payload import write_page_batches
-    except ImportError:  # pragma: no cover
-        return {}
+def _write_handoff(out_dir: Path, result, meta: dict) -> dict[str, Any]:
+    """MCP mode: (re)write pages_NNN.json / rules_pages_NNN.json for the agent."""
+    from bill2notion.sinks.mcp_payload import write_page_batches
+
     if meta.get("mode") != "mcp":
         return {}
     return write_page_batches(out_dir, result, meta)
@@ -327,6 +331,62 @@ def _next_after_parse(result, mode: str, out_dir: Path) -> list[str]:
         steps.append(f"把 {out_dir}/pages_NNN.json 逐个原样交给 Notion MCP 的 notion-create-pages")
     steps.append(f"b2n summary {out_dir}")
     return steps
+
+
+def _categories_from_meta(meta: dict, config: Config):
+    from bill2notion.categories import Categories
+    from bill2notion.notion.connect import base_categories
+
+    if meta.get("categories"):
+        return Categories.from_by_kind(meta["categories"])
+    return base_categories(config)
+
+
+def cmd_apply(args: argparse.Namespace) -> dict:
+    from bill2notion.pipeline.apply import apply_classifications, parse_classifications
+    from bill2notion.pipeline.clean import CleaningRules
+    from bill2notion.pipeline.run import compute_stats
+    from bill2notion.workspace import (
+        NEW_RULES,
+        PARSE_RESULT,
+        UNKNOWN,
+        load_result,
+        read_json,
+        write_json,
+    )
+
+    out_dir = _out_dir(args)
+    result, meta = load_result(out_dir, base=True)
+    categories = _categories_from_meta(meta, _config(args))
+    items = parse_classifications(read_json(Path(args.classifications)))
+    report = apply_classifications(
+        result, items, categories, CleaningRules.builtin().model_excluded_flags
+    )
+    result.stats = compute_stats(result, result.stats.get("total", len(result.transactions)))
+    write_json(out_dir / PARSE_RESULT, result.to_dict())
+    write_json(out_dir / UNKNOWN, [m.to_dict() for m in result.unknown_merchants])
+    write_json(out_dir / NEW_RULES, [r.to_dict() for r in report.new_rules])
+    files = _write_handoff(out_dir, result, meta)
+    output = {"apply": report.to_dict(), "stats": result.stats, "files": files}
+    if meta.get("mode") == "direct":
+        output["next"] = [f"b2n push {out_dir}", f"b2n summary {out_dir}"]
+    else:
+        output["next"] = [
+            f"把 {out_dir}/pages_NNN.json 的 arguments 逐个原样交给 notion-create-pages",
+            f"把 {out_dir}/rules_pages_NNN.json（如有）交给 notion-create-pages 写入商户规则库",
+            f"b2n summary {out_dir}",
+        ]
+    return output
+
+
+def cmd_summary(args: argparse.Namespace) -> dict:
+    from bill2notion.pipeline.summary import summarize
+    from bill2notion.workspace import PUSH_RESULT, load_result, read_json
+
+    out_dir = _out_dir(args)
+    result, _ = load_result(out_dir)
+    push_path = out_dir / PUSH_RESULT
+    return summarize(result, read_json(push_path) if push_path.exists() else None)
 
 
 def cmd_push(args: argparse.Namespace) -> tuple[dict, int]:
@@ -351,11 +411,9 @@ def cmd_push(args: argparse.Namespace) -> tuple[dict, int]:
     )
     output: dict[str, Any] = {"push": report.to_dict()}
     rules_ds_id = rules_ds_id or meta.get("rules_data_source_id")
-    try:
+    if rules_ds_id:
         from bill2notion.notion.rules_db import push_rules
-    except ImportError:  # pragma: no cover
-        push_rules = None
-    if push_rules is not None and rules_ds_id:
+
         output["rules"] = push_rules(client, rules_ds_id, out_dir, result)
     write_json(out_dir / PUSH_RESULT, output)
     if report.failed:
@@ -415,6 +473,7 @@ def cmd_import(args: argparse.Namespace) -> tuple[dict, int]:
         data_source_id=args.data_source_id,
         rules_data_source_id=None,
         no_model=True,
+        mcp_multi_select="list",
         out=str(out_dir),
     )
     parsed = cmd_parse(parse_args)
@@ -539,8 +598,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--no-model", action="store_true", help="不交给模型：未知商户直接标记 needs_review"
     )
+    p.add_argument(
+        "--mcp-multi-select",
+        choices=("list", "json"),
+        default="list",
+        help="MCP 模式多选字段格式：list（默认）或 json 字符串（若 notion-create-pages 拒收 Flags 再试）",
+    )
     p.add_argument("--out", default="out", help="输出目录（默认 out）")
     p.set_defaults(func=cmd_parse)
+
+    p = sub.add_parser("apply", parents=[common], help="校验并合并模型给出的分类，生成待写入批次")
+    p.add_argument("--classifications", required=True, help="classifications.json")
+    p.add_argument("--out", default="out", help="parse 的输出目录")
+    p.set_defaults(func=cmd_apply)
+
+    p = sub.add_parser("summary", parents=[common], help="按分类、按标记汇总，供向用户汇报")
+    p.add_argument("dir", nargs="?", default="out", help="parse 的输出目录")
+    p.set_defaults(func=cmd_summary)
 
     p = sub.add_parser("push", parents=[common], help="直连模式写入 Notion")
     p.add_argument("dir", nargs="?", default="out", help="parse 的输出目录")

@@ -3,6 +3,7 @@
 Files written here are for the script, not for the agent to edit:
 
 * ``parse_result.json``  full ParseResult (transactions incl. raw rows)
+* ``parse_result.base.json``  the same, as parse left it (apply starts here)
 * ``meta.json``          mode, data source ids, categories, import batch
 * ``unknown_merchants.json``  what a model should classify
 * ``pages_NNN.json``     MCP mode: batches for notion-create-pages
@@ -21,6 +22,7 @@ from bill2notion.errors import B2NError
 from bill2notion.models import ParseResult
 
 PARSE_RESULT = "parse_result.json"
+BASE_RESULT = "parse_result.base.json"  # pristine parse output, the input of apply
 META = "meta.json"
 UNKNOWN = "unknown_merchants.json"
 NEW_RULES = "new_rules.json"
@@ -57,8 +59,13 @@ def save_result(out_dir: Path, result: ParseResult, meta: dict[str, Any]) -> dic
     return {name: str(path) for name, path in files.items()}
 
 
-def load_result(out_dir: Path) -> tuple[ParseResult, dict[str, Any]]:
-    result = ParseResult.from_dict(read_json(out_dir / PARSE_RESULT))
+def save_base(out_dir: Path, result: ParseResult) -> str:
+    return str(write_json(out_dir / BASE_RESULT, result.to_dict()))
+
+
+def load_result(out_dir: Path, *, base: bool = False) -> tuple[ParseResult, dict[str, Any]]:
+    name = BASE_RESULT if base and (out_dir / BASE_RESULT).exists() else PARSE_RESULT
+    result = ParseResult.from_dict(read_json(out_dir / name))
     meta_path = out_dir / META
     meta = read_json(meta_path) if meta_path.exists() else {}
     return result, meta

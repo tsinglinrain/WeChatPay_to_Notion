@@ -37,6 +37,15 @@ class Categories:
         return cls(names, kinds)
 
     @classmethod
+    def from_by_kind(cls, data: dict) -> Categories:
+        """Inverse of :meth:`by_kind` (``other`` holds categories without a kind)."""
+        result = cls.from_mapping(data)
+        for name in data.get("other") or []:
+            if name not in result.names:
+                result.names.append(name)
+        return result
+
+    @classmethod
     def preset(cls) -> Categories:
         return cls.from_mapping(load_builtin("categories.yaml"))
 
