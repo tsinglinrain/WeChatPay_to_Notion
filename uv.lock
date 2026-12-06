@@ -21,7 +21,6 @@ name = "bill2notion"
 version = "0.2.0"
 source = { editable = "." }
 dependencies = [
-    { name = "httpx", extra = ["socks"] },
     { name = "openpyxl" },
     { name = "pyyaml" },
     { name = "pyzipper" },
@@ -30,11 +29,13 @@ dependencies = [
 
 [package.optional-dependencies]
 notion = [
+    { name = "httpx", extra = ["socks"] },
     { name = "notion-client" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "httpx", extra = ["socks"] },
     { name = "notion-client" },
     { name = "pytest" },
     { name = "ruff" },
@@ -42,7 +43,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx", extras = ["socks"], specifier = ">=0.29.0" },
+    { name = "httpx", extras = ["socks"], marker = "extra == 'notion'", specifier = ">=0.28" },
     { name = "notion-client", marker = "extra == 'notion'", specifier = ">=2.6.0" },
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -53,6 +54,7 @@ provides-extras = ["notion"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "httpx", extras = ["socks"], specifier = ">=0.28" },
     { name = "notion-client", specifier = ">=2.6.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },

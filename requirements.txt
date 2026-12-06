@@ -5,3 +5,4 @@ openpyxl>=3.1
 PyYAML>=6.0
 tomli>=2.0; python_version < "3.11"
 notion-client>=2.6.0
+httpx[socks]>=0.28  # for SOCKS proxies (ALL_PROXY=socks5://...)

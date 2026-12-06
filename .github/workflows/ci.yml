@@ -21,8 +21,8 @@ jobs:
           - os: windows-latest
             python: "3.13"
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # no major tags since v8
       - name: Install
         run: uv sync --python ${{ matrix.python }}
       - name: Lint

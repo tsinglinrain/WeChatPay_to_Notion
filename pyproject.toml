@@ -17,11 +17,12 @@ dependencies = [
     "openpyxl>=3.1",
     "PyYAML>=6.0",
     "tomli>=2.0; python_version < '3.11'",
-    "httpx[socks]>=0.29.0",
 ]
 
 [project.optional-dependencies]
-notion = ["notion-client>=2.6.0"]
+# httpx[socks]: notion-client talks through httpx, which needs socksio when
+# ALL_PROXY / HTTPS_PROXY points at a SOCKS proxy.
+notion = ["notion-client>=2.6.0", "httpx[socks]>=0.28"]
 
 [project.scripts]
 b2n = "bill2notion.cli:main"
@@ -35,6 +36,7 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
     "notion-client>=2.6.0",
+    "httpx[socks]>=0.28",
 ]
 
 [build-system]
