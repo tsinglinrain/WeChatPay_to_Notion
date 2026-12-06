@@ -304,6 +304,7 @@ def cmd_parse(args: argparse.Namespace) -> dict:
     files.update(_write_handoff(out_dir, result, meta))
     summary = result.to_dict(include_transactions=False)
     summary["mode"] = decision.mode
+    summary["import_batch"] = meta["import_batch"]
     summary["files"] = files
     summary["next"] = _next_after_parse(result, decision.mode, out_dir)
     return summary
@@ -442,7 +443,7 @@ def cmd_push(args: argparse.Namespace) -> tuple[dict, int]:
     bills, rules_ds_id = _bills(
         client, config, args.data_source_id or meta.get("bills_data_source_id")
     )
-    batch = args.batch or make_batch_id(result.source.platform)
+    batch = args.batch or meta.get("import_batch") or make_batch_id(result.source.platform)
     report = DirectWriter(bills, concurrency=args.concurrency).write(
         result.transactions,
         batch=batch,
@@ -450,7 +451,7 @@ def cmd_push(args: argparse.Namespace) -> tuple[dict, int]:
         period=result.source.period,
         failed_path=out_dir / FAILED,
     )
-    output: dict[str, Any] = {"push": report.to_dict()}
+    output: dict[str, Any] = {"push": report.to_dict(), "import_batch": batch}
     rules_ds_id = rules_ds_id or meta.get("rules_data_source_id")
     if rules_ds_id:
         from bill2notion.notion.rules_db import push_rules

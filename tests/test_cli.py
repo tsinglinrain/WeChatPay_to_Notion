@@ -141,3 +141,14 @@ def test_import_is_parse_plus_push(capsys, fake, direct, bill):
     assert out["stats"]["needs_review"] > 0  # no model in CLI import: unknown merchants flagged
     code, out = run(capsys, "import", bill, "--out", "imp")
     assert out["push"]["created"] == 0 and len(fake.rows(bills_ds)) == 12
+
+
+def test_push_reuses_parse_batch_for_resume(capsys, fake, direct, bill):
+    run(capsys, "init", "--parent", fake.add_parent_page())
+    _, parsed = run(capsys, "parse", bill, "--out", "out")
+    fake.fail(NotionError(400, "validation_error", "bad"), method="POST", path_prefix="pages")
+    _, first = run(capsys, "push", "out")
+    _, second = run(capsys, "push", "out")
+    assert first["import_batch"] == second["import_batch"] == parsed["import_batch"]
+    _, out = run(capsys, "rollback", "--batch", parsed["import_batch"])
+    assert out["trashed"] == 12
